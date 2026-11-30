@@ -149,10 +149,25 @@ def _outside_categories(con) -> set[str]:
     return set(_OUTSIDE["ids"]) - keep
 
 
+_CONF: dict = {"key": None, "ids": frozenset()}
+
+
+def _conference_only(con) -> set[str]:
+    """Papers that exist only on OpenReview: they belong to the 会议 feed, never to the main one. Kept until the library
+    changes, like _outside_categories."""
+    stamp = con.execute("SELECT MAX(rid) AS m, COUNT(*) AS n FROM papers").fetchone()
+    key = (stamp["m"], stamp["n"])
+    if _CONF["key"] != key:
+        _CONF.update(key=key, ids=frozenset(
+            r["id"] for r in con.execute("SELECT id FROM papers INDEXED BY papers_src WHERE source='openreview'")))
+    return set(_CONF["ids"])
+
+
 def _excluded() -> set[str]:
     con = db.connect()
     ex = {r["id"] for r in con.execute("SELECT id FROM seen")} | \
-         {r["id"] for r in con.execute("SELECT id FROM interactions WHERE hidden=1")} | _outside_categories(con)
+         {r["id"] for r in con.execute("SELECT id FROM interactions WHERE hidden=1")} | \
+         _outside_categories(con) | _conference_only(con)
     con.close()
     return ex
 
@@ -194,7 +209,8 @@ def _feed_v1(n: int = 6, window_days: int = 90, pin: str | None = None) -> tuple
     bm = bm25_scores(p)
     con = db.connect()
     excluded = {r["id"] for r in con.execute("SELECT id FROM seen")} | \
-               {r["id"] for r in con.execute("SELECT id FROM interactions WHERE hidden=1")} | _outside_categories(con)
+               {r["id"] for r in con.execute("SELECT id FROM interactions WHERE hidden=1")} | \
+               _outside_categories(con) | _conference_only(con)
     con.close()
 
     with INDEX.lock:
@@ -314,7 +330,11 @@ def card(row, inter=None) -> dict:
                 if x not in affs:
                     affs.append(x)
     cv, accepted = comment_venue(row["comment"], row["journal_ref"])
-    oa_venue = row["oa_venue"] if "oa_venue" in row.keys() else None
+    keys = row.keys()
+    or_meta = json.loads(row["or_meta"]) if ("or_meta" in keys and row["or_meta"]) else None
+    if or_meta and row["or_venue"]:   # a conference has accepted it (OpenReview knows for certain): that is the stamp
+        cv, accepted = row["or_venue"], True
+    oa_venue = row["oa_venue"] if "oa_venue" in keys else None
     if cv and re.search(r"\bfindings\b", row["comment"] or "", re.I):
         cv = "Findings of " + cv          # Findings tracks are not the main conference
     if oa_venue and "findings" in oa_venue.lower():
@@ -327,13 +347,13 @@ def card(row, inter=None) -> dict:
     venue = cv or ((t["short"] + (" " + year.group(0) if year else "")) if t["short"] else "") or src
     cats = (row["categories"] or "").split()
     pid = row["id"]
-    keys = row.keys()
     source = (row["source"] if "source" in keys else None) or "arxiv"
-    if source != "arxiv":   # bioRxiv / medRxiv / journals: links and labels of their own
+    if source != "arxiv":   # bioRxiv / medRxiv / journals / OpenReview: links and labels of their own
         from . import sources
         page = row["url"] or (f"https://doi.org/{row['doi']}" if row["doi"] else "")
         pdf = row["pdf_link"] or ""
-        page_label = {"biorxiv": "bioRxiv 页面", "medrxiv": "medRxiv 页面"}.get(source, "期刊页面")
+        page_label = {"biorxiv": "bioRxiv 页面", "medrxiv": "medRxiv 页面",
+                      "openreview": "OpenReview 页面"}.get(source, "期刊页面")
         # the journal's name is on the stamp (venue); the folio says what kind of source it is
         primary = (sources.SOURCE_NAMES.get(source, source) + " · " + sources.code_label(row["primary_cat"] or "")) \
             if source != "journal" else "期刊"
@@ -342,9 +362,17 @@ def card(row, inter=None) -> dict:
             venue = venue if row["journal_ref"] else ""   # a preprint: only show a venue once it is published
             accepted = bool(row["journal_ref"])
     else:
+        from . import sources
         page, pdf, page_label = f"https://arxiv.org/abs/{pid}", f"https://arxiv.org/pdf/{pid}", "arXiv 页面"
-        primary, tags = row["primary_cat"], [CAT_NAMES.get(c, c) for c in cats[:4]]
+        primary = row["primary_cat"]
+        tags = [CAT_NAMES[c] if c in CAT_NAMES else sources.code_label(c) if c.split(".")[0] in sources.PREFIXES else c
+                for c in cats[:4]]   # a code of another source (a conference it was matched to) by its name
     g = glance.analyze(row["title"], row["abstract"], row["comment"])
+    or_card = None
+    if or_meta:   # what OpenReview adds: the forum, the presentation, the reviewers' scores
+        from . import openreview
+        or_card = {"url": row["or_url"] or page, **or_meta,
+                   "status_zh": "" if or_meta.get("status") == "accepted" else openreview.STATUS_ZH.get(or_meta.get("status"), "")}
     return {
         "id": pid,
         "title": g["title"],
@@ -374,7 +402,9 @@ def card(row, inter=None) -> dict:
         # no figure in the HTML: the server sends the PDF's first page. Other sources with neither a PubMed Central
         # figure nor an open PDF (fig_state 2 from the start) have no picture at all.
         "fig": None if (source != "arxiv" and row["fig_state"] == 2) else f"/api/img/{pid}",
-        "fig_page": row["fig_state"] == 2 and source == "arxiv",
+        # an OpenReview paper has no HTML figure: its picture is always the PDF's first page
+        "fig_page": (row["fig_state"] == 2 and source == "arxiv") or source == "openreview",
+        "or": or_card,
         "arxiv_url": page,                         # the paper's own page (name kept for older app versions)
         "page_url": page, "page_label": page_label,
         "pdf_url": pdf,
@@ -396,3 +426,105 @@ def cards_for(pids: list[str]) -> list[dict]:
     inters = {r["id"]: r for r in con.execute(f"SELECT * FROM interactions WHERE id IN ({q})", pids)}
     con.close()
     return [card(rows[i], inters.get(i)) for i in pids if i in rows]
+
+
+# ---------------------------------------------------------------- one conference at a time (the 会议 feed)
+
+def _conference_unread(con, code: str) -> list:
+    """The conference's papers that were not served yet and not hidden: their own rows and the arXiv papers matched to
+    them (both carry the conference's code in their categories). Two index-only steps, because reading categories from
+    the table rows costs 1.5 s per call (they hold the embeddings)."""
+    ids = [r["id"] for r in con.execute(
+        "SELECT id FROM papers INDEXED BY papers_cats WHERE instr(' ' || categories || ' ', ?) > 0", (f" openreview.{code} ",))]
+    seen = {r["id"] for r in con.execute("SELECT id FROM seen")}
+    hidden = {r["id"] for r in con.execute("SELECT id FROM interactions WHERE hidden=1")}
+    ids = [i for i in ids if i not in seen and i not in hidden]
+    rows = {}
+    for k in range(0, len(ids), 500):
+        chunk = ids[k:k + 500]
+        rows.update((r["id"], r) for r in con.execute(
+            f"SELECT id, published, or_meta FROM papers WHERE id IN ({','.join('?' * len(chunk))})", chunk))
+    return [rows[i] for i in ids if i in rows]
+
+
+def _meta(row) -> dict:
+    try:
+        return json.loads(row["or_meta"] or "{}")
+    except ValueError:
+        return {}
+
+
+def venues() -> list[dict]:
+    """The followed conferences for the 会议 sheet: name, how many papers, how many of them not seen yet."""
+    from . import openreview
+    con = db.connect()
+    seen = {r["id"] for r in con.execute("SELECT id FROM seen")}
+    hidden = {r["id"] for r in con.execute("SELECT id FROM interactions WHERE hidden=1")}
+    out = []
+    for code in openreview.followed():
+        try:
+            name = openreview.venue(code)[1]
+        except openreview.OpenReviewError:
+            name = code
+        ids = [r["id"] for r in con.execute(
+            "SELECT id FROM papers INDEXED BY papers_cats WHERE instr(' ' || categories || ' ', ?) > 0", (f" openreview.{code} ",))]
+        out.append({"code": code, "name": name, "papers": len(ids),
+                    "unread": sum(1 for i in ids if i not in seen and i not in hidden)})
+    con.close()
+    return out
+
+
+def venue_feed(code: str, n: int = 6, order: str = "rel") -> tuple[list[str], dict]:
+    """The next batch of one conference's papers, not seen yet: the most similar to the topic first (the reviewers' mean
+    score, or the newest, when asked). Whatever is served counts as seen."""
+    from . import openreview
+    _, name = openreview.venue(code)
+    con = db.connect()
+    rows = _conference_unread(con, code)
+    con.close()
+    ids = [r["id"] for r in rows]
+    score = np.zeros(len(ids))
+    embedded = np.ones(len(ids), dtype=bool)   # false for papers not in the vector index yet (just synced)
+    if order == "rating":
+        score = np.array([(_meta(r).get("rating") or -1.0) for r in rows], dtype=float)
+    elif order == "new":
+        dates = sorted({r["published"] or "" for r in rows})
+        score = np.array([{d: k for k, d in enumerate(dates)}[r["published"] or ""] for r in rows], dtype=float)
+    else:
+        q = topic_vector(get_profile())
+        with INDEX.lock:
+            pos, M = INDEX.pos, INDEX.M
+        for k, i in enumerate(ids):
+            j = pos.get(i)
+            if q is not None and j is not None:
+                score[k] = float(M[j] @ q)
+            else:   # the reviewers' score stands in, below every embedded paper
+                embedded[k] = False
+                score[k] = -9.0 + (_meta(rows[k]).get("rating") or 0.0) / 100.0
+        score = score + np.random.default_rng().gumbel(size=len(ids)) * 0.02   # near-equal papers do not always come in the same order
+    ranked = [i for _, i in sorted(zip(score.tolist(), ids), key=lambda t: -t[0])]
+    picked = ranked[:max(1, min(20, n))]
+    _mark_seen(picked)
+    why = {}
+    for i in picked:
+        k = ids.index(i)
+        w = {"reason": "venue", "label": name}
+        if order == "rel" and embedded[k]:   # among this conference's papers, by similarity to the topic
+            w["top"] = round(max(0.1, float((score[embedded] > score[k]).mean() * 100)), 1)
+        why[i] = w
+    return picked, why
+
+
+def reset_venue_seen(code: str) -> int:
+    """Forget that the conference's papers were served, so the 会议 feed starts over."""
+    con = db.connect()
+    ids = [r["id"] for r in con.execute(
+        "SELECT id FROM papers INDEXED BY papers_cats WHERE instr(' ' || categories || ' ', ?) > 0", (f" openreview.{code} ",))]
+    con.close()
+    if not ids:
+        return 0
+    with db.writer() as w:
+        for k in range(0, len(ids), 500):
+            chunk = ids[k:k + 500]
+            w.execute(f"DELETE FROM seen WHERE id IN ({','.join('?' * len(chunk))})", chunk)
+    return len(ids)

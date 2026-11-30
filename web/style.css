@@ -74,6 +74,17 @@ input:focus, textarea:focus, select:focus { border-color: var(--ink); }
 .mast-p { font-weight: 700; }
 .mast-s { font-style: italic; font-weight: 400; color: var(--red); }
 .mast-right { display: flex; align-items: center; gap: 6px; }
+/* 会议 mode: the conference being swiped takes the brand's place (a tap: switch, order, leave) */
+.venue-bar { display: inline-flex; align-items: baseline; gap: 8px; max-width: min(56vw, 440px); margin: -6px 0 -6px -12px; padding: 6px 10px 6px 12px;
+  border-radius: 4px; font-family: var(--serif); font-size: 20px; font-weight: 600; letter-spacing: -.01em; line-height: 1.1; color: var(--red); text-align: left; }
+.venue-bar:active { background: var(--paper-3); }
+.venue-bar small { font-family: var(--mono); font-size: 11px; font-weight: 400; letter-spacing: .02em; color: var(--muted); }
+.venue-bar .vb-lb { align-self: center; font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .08em; color: var(--paper);
+  background: var(--red); padding: 2px 6px; border-radius: 2px; }
+#app.venue .mast-title { display: none; }
+.mast-btn { height: 36px; padding: 0 13px; border: 1px solid var(--ink); border-radius: 999px; font-size: 13.5px; font-weight: 700; color: var(--ink);
+  background: color-mix(in srgb, var(--paper) 82%, transparent); }
+.mast-btn.on { background: var(--ink); color: var(--paper); }
 .read-count { font-family: var(--mono); font-size: 12px; color: var(--muted); letter-spacing: .02em; }
 .read-count b { color: var(--ink); font-weight: 500; }
 .read-count.bump b { animation: bump .5s var(--ease); display: inline-block; }
@@ -427,6 +438,19 @@ body { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .cp-done { position: sticky; bottom: calc(-26px - var(--safe-b)); display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 12px 0 calc(14px + var(--safe-b)); background: var(--paper); border-top: 1.5px solid var(--ink); }
 .cp-done .muted { color: var(--muted); font-size: 13px; }
+
+/* 会议 sheet: the followed conferences, the current one in red */
+.ven-list { display: flex; flex-direction: column; margin: 4px 0 16px; }
+.ven-item { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 13px 2px; border-bottom: 1px solid var(--rule); text-align: left; }
+.ven-item .n { font-family: var(--serif); font-size: 19px; font-weight: 600; }
+.ven-item .c { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.ven-item.on .n { color: var(--red); }
+.ven-empty { padding: 16px 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+
+/* OpenReview settings: one row per conference with its years, conferences added by id as chips, the add field */
+.or-add { flex-wrap: nowrap; }
+.or-add input { flex: 1; min-width: 0; }
+.or-add .btn { flex: none; }
 
 /* ================================================================ wide screens: desktop app / computer browser
    left sidebar instead of the bottom tab bar, each paper as a two-page spread (figure | text) with the actions on

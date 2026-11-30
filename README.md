@@ -63,7 +63,8 @@ your Wi-Fi at home and over [Tailscale](https://tailscale.com) (a private networ
 - Citation counts and published venues from [OpenAlex](https://openalex.org) (optionally Semantic Scholar).
 - Links to code and project pages found in the abstract; page and figure counts from the arXiv comment.
 - *Close reading*: the full abstract with each sentence coloured by its role, plus PDF / HTML / arXiv links.
-- *Sources*: arXiv, plus bioRxiv / medRxiv preprints by subject and 98 leading journals across fields (via OpenAlex).
+- *Sources*: arXiv, plus bioRxiv / medRxiv preprints by subject, 98 leading journals across fields (via OpenAlex) and
+  conferences from OpenReview (*会议*: follow a conference and swipe its accepted papers).
 - *Full text* (读全文): the whole paper inside the app, set like the rest of it: sections with a table of contents,
   formulas (KaTeX), figures and tables, citations and footnotes that open in place; tap a paragraph to translate it.
   Built from arXiv's HTML version of the LaTeX source; papers without one open as PDF pages in the app.
@@ -206,7 +207,10 @@ Optional free API keys make enrichment faster:
 ## Privacy and security
 
 - Your topic, interactions and notes never leave your computer. Outgoing requests go only to arXiv,
-  OpenAlex and (if configured) Semantic Scholar, and contain paper identifiers only.
+  OpenAlex, Semantic Scholar (if a key is set), bioRxiv / medRxiv, Europe PMC, OpenReview (while conferences are
+  followed: the account's login and the conferences' ids) and, for what you ask to translate, DeepL; apart from that
+  login and that text they contain paper identifiers only. The OpenReview email and password are kept in
+  `data/config.json` on this computer.
 - Only devices **paired** with the computer can use it (QR code, or a 6-digit code valid for 10 minutes and
   5 attempts). The server listens on the local network so phones on the same Wi-Fi can connect; never forward the
   port to the internet — use Tailscale away from home. See [docs/server.md](docs/server.md#security).
@@ -220,9 +224,10 @@ Optional free API keys make enrichment faster:
 - [x] Windows desktop installer with QR pairing for phones
 - [x] macOS / Linux packages (CI builds)
 - [x] Step-by-step Tailscale set-up, in-app updates
-- [ ] Journal and conference papers (OpenAlex), OpenReview
+- [x] Journal papers (OpenAlex), conferences from OpenReview
 - [ ] Native iOS shell (needs a Mac and an Apple developer account — contributions welcome)
-- [ ] bioRxiv and other preprint servers; author / venue follow lists
+- [x] bioRxiv / medRxiv preprints; following conferences
+- [ ] Other preprint servers; author follow lists
 
 Suggestions are welcome — open an issue, or pick an item and send a pull request.
 

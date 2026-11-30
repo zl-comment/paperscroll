@@ -215,19 +215,29 @@ async def _pdf_cover(pid: str) -> bytes | None:
     url = _pdf_url(pid)
     if not url:
         return b""
-    async with httpx.AsyncClient(headers={"User-Agent": UA}, follow_redirects=True) as client:
-        try:
-            r = await client.get(url, timeout=45)
-        except Exception as ex:
-            log.info("pdf fetch failed %s: %r", pid, ex)
+    data = None
+    if pid.startswith("openreview:"):   # the API serves the PDF to the account; the web address is for browsers
+        from . import openreview
+        data, why = await openreview.fetch_pdf(pid, 45)
+        if data is None:
+            log.info("OpenReview PDF %s: %s; trying the public address", pid, why)
+        elif not data.startswith(b"%PDF") or len(data) > PDF_MAX:
+            return b""
+    if data is None:
+        async with httpx.AsyncClient(headers={"User-Agent": UA}, follow_redirects=True) as client:
+            try:
+                r = await client.get(url, timeout=45)
+            except Exception as ex:
+                log.info("pdf fetch failed %s: %r", pid, ex)
+                return None
+        if r.status_code in (403, 404, 410):
+            return b""
+        if r.status_code != 200:
             return None
-    if r.status_code in (403, 404, 410):
-        return b""
-    if r.status_code != 200:
-        return None
-    if not r.content.startswith(b"%PDF") or len(r.content) > PDF_MAX:
-        return b""
-    return await asyncio.to_thread(_render_isolated, r.content) or b""
+        if not r.content.startswith(b"%PDF") or len(r.content) > PDF_MAX:
+            return b""
+        data = r.content
+    return await asyncio.to_thread(_render_isolated, data) or b""
 
 
 async def image_bytes(pid: str) -> bytes | None:

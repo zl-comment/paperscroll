@@ -14,10 +14,14 @@
 | | density | minimal (method only) · standard · full |
 | | font size | 14–21 px; the card re-flows to fit |
 | 论文库 (Library) | arXiv categories | any arXiv category code, e.g. `cs.RO`, `eess.SY`, `q-bio.NC`; new ones are backfilled |
-| | retention window | 30 / 60 / 90 / 180 / 365 days; older papers are pruned unless liked, saved or noted |
+| | retention window | 30 / 60 / 90 / 180 / 365 days; older papers are pruned unless liked, saved or noted (conference papers never age out) |
 | | OpenAlex API key | faster citation/venue enrichment ([get one](https://openalex.org/settings/api)) |
 | | Semantic Scholar API key | enables TL;DR summaries ([apply](https://www.semanticscholar.org/product/api)) |
 | | 立即同步 / 重置已看 | sync now · forget which papers you have already seen |
+| OpenReview 会议 | account (email, password) | OpenReview stops anonymous requests, so conferences need a login; an account with two-step verification cannot be used |
+| | conferences | ICLR / NeurIPS / ICML 2024–2026 as toggles; any other conference by its venue id (`openreview.net/group?id=…`). They become codes `openreview.<code>` in `categories` |
+| | 被拒稿件 | accepted papers only (default) · also the public rejected and withdrawn submissions |
+| | 检查账号和会议 / 保存并同步 | log in with the saved account and look up the saved conferences · save and start a sync |
 | 连接 (Connection) | server address | only in the Android app; switches to another PaperScroll server |
 
 ## `data/config.json`
@@ -48,6 +52,10 @@ Created on first start. Edit it while the server is stopped, or use the app for 
 | `auto_tailscale` | `false` (`true` in the desktop app) | run `tailscale serve --bg --tcp=8766 tcp://127.0.0.1:<port>` on start when Tailscale is signed in and 8766 is free |
 | `openalex_api_key` | empty | without a key: ≤400 requests/day on the shared anonymous budget (≈20k papers/day) |
 | `s2_api_key` | empty | without a key Semantic Scholar is usually rate-limited and simply skipped |
+| `openreview_email`, `openreview_password` | empty | the OpenReview account the conferences are read with (Settings → OpenReview 会议) |
+| `openreview_all` | `false` | also store the public rejected / withdrawn submissions, not only the accepted papers |
+| `openreview_venues` | `{}` | conferences added by venue id: code → `{"id", "name"}`; the presets (ICLR, NeurIPS, ICML) are built in |
+| `categories` (conferences) | — | a followed conference is a code `openreview.<code>` in `categories`, like a journal is `journal.<id>` |
 
 ## Environment variables
 
@@ -59,6 +67,7 @@ Created on first start. Edit it while the server is stopped, or use the app for 
 | `HF_ENDPOINT` | Hugging Face mirror for the model download (set automatically to hf-mirror.com when huggingface.co is unreachable) |
 | `HTTPS_PROXY` / `HTTP_PROXY` | proxy for arXiv / OpenAlex / model download (honoured by httpx and Hugging Face) |
 | `PAPERSCROLL_SERVER` | default server address for `app/build-apk.*` |
+| `PAPERSCROLL_OPENREVIEW_URL` | another OpenReview API address — for local tests against the stand-in in `server/dev/openreview_test.py` only |
 
 ## Files in `data/`
 

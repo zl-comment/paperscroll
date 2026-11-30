@@ -78,8 +78,9 @@ def enrich_pending(stop_event, status) -> int:
     stale = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds")
     con = db.connect()
     ids = [r["id"] for r in con.execute(
-        "SELECT id FROM papers WHERE s2_at IS NULL OR s2_at < ? ORDER BY (s2_at IS NOT NULL), published DESC",
-        (stale,))]
+        # not OpenReview papers: they have neither an arXiv id nor a DOI to look them up by
+        "SELECT id FROM papers WHERE (s2_at IS NULL OR s2_at < ?) AND id NOT LIKE 'openreview:%' "
+        "ORDER BY (s2_at IS NOT NULL), published DESC", (stale,))]
     con.close()
     done = 0
     with httpx.Client(follow_redirects=True) as client:

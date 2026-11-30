@@ -72,6 +72,9 @@ def embed_pending(stop_event, status) -> int:
     return done
 
 
+_schema_current = False   # set once db.init() has run from here (the server runs it at startup anyway)
+
+
 class Index:
     """All embedded papers in the window as a matrix, plus per-paper ranking features."""
 
@@ -89,8 +92,11 @@ class Index:
         from datetime import datetime
         from .enrich import comment_venue
         from .tiers import lookup
+        if not _schema_current:   # scripts that open an existing database without starting the server (server/dev/*)
+            db.init()
+            globals()["_schema_current"] = True
         con = db.connect()
-        rows = con.execute("SELECT id, emb, published, citations, comment, journal_ref, venue, oa_venue "
+        rows = con.execute("SELECT id, emb, published, citations, comment, journal_ref, venue, oa_venue, or_venue "
                            "FROM papers WHERE emb IS NOT NULL").fetchall()
         con.close()
         ids, vecs, pub, cites, acc = [], [], [], [], []
@@ -103,7 +109,8 @@ class Index:
                 pub.append(0.0)
             cites.append(r["citations"] or 0)
             cv, a = comment_venue(r["comment"], r["journal_ref"])
-            src = cv or r["venue"] or r["oa_venue"] or ""
+            a = a or bool(r["or_venue"])   # accepted at a conference, as OpenReview has it
+            src = r["or_venue"] or cv or r["venue"] or r["oa_venue"] or ""
             t = lookup(src) if src else {}
             top = t.get("ccf") == "A" or t.get("core") == "A*"
             # 0 = preprint, 1 = accepted somewhere, 1.5 = CCF-A / CORE A* venue

@@ -65,11 +65,13 @@ def init() -> None:
     cols = {r["name"] for r in con.execute("PRAGMA table_info(papers)")}
     for col, typ in (("oa_at", "TEXT"), ("oa_venue", "TEXT"),   # added after the first release
                      ("source", "TEXT"), ("url", "TEXT"), ("pdf_link", "TEXT"), ("pmcid", "TEXT"),   # 0.5: other sources
-                     ("ft_at", "TEXT")):   # when Europe PMC was last asked for a full text
+                     ("ft_at", "TEXT"),   # when Europe PMC was last asked for a full text
+                     ("or_venue", "TEXT"), ("or_url", "TEXT"), ("or_meta", "TEXT")):   # OpenReview: conference, forum, reviews
         if col not in cols:
             con.execute(f"ALTER TABLE papers ADD COLUMN {col} {typ}")
     con.execute("CREATE INDEX IF NOT EXISTS papers_oa ON papers(oa_at)")   # status counts without scanning blobs
     con.execute("CREATE INDEX IF NOT EXISTS papers_cats ON papers(categories, id)")   # feed: categories without the blobs
+    con.execute("CREATE INDEX IF NOT EXISTS papers_src ON papers(source, id)")   # conference papers without reading the rows
     ecols = {r["name"] for r in con.execute("PRAGMA table_info(events)")}
     if "eid" not in ecols:   # client event id: a resent event is stored once
         con.execute("ALTER TABLE events ADD COLUMN eid TEXT")

@@ -38,7 +38,8 @@ PDF_MAX = 60_000_000
 
 
 def ok_pid(pid: str) -> bool:
-    return bool(PID.match(pid)) or bool(re.match(r"^(doi:10\.\d{4,9}/\S{1,200}|openalex:W\d+)$", pid))
+    return bool(PID.match(pid)) or bool(
+        re.match(r"^(doi:10\.\d{4,9}/\S{1,200}|openalex:W\d+|openreview:[A-Za-z0-9]{1,40})$", pid))
 
 
 def _dir():
@@ -595,12 +596,20 @@ async def pdf(pid: str) -> bytes | None:
             return None
     else:
         url = f"https://arxiv.org/pdf/{pid}"
-    async with httpx.AsyncClient(headers={"User-Agent": UA}, follow_redirects=True, timeout=90) as client:
-        r = await client.get(url)
-    if r.status_code != 200 or not r.content.startswith(b"%PDF") or len(r.content) > PDF_MAX:
-        return None
-    path.write_bytes(r.content)
-    return r.content
+    data = None
+    if pid.startswith("openreview:"):   # the API serves the PDF to the account; the web address is for browsers
+        from . import openreview
+        data, why = await openreview.fetch_pdf(pid, 90)
+        if data is None:
+            log.info("OpenReview PDF %s: %s; trying the public address", pid, why)
+    if data is None:
+        async with httpx.AsyncClient(headers={"User-Agent": UA}, follow_redirects=True, timeout=90) as client:
+            r = await client.get(url)
+        if r.status_code != 200 or not r.content.startswith(b"%PDF") or len(r.content) > PDF_MAX:
+            return None
+        data = r.content
+    path.write_bytes(data)
+    return data
 
 
 # ------------------------------------------------------------------ cache housekeeping

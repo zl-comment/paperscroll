@@ -12,8 +12,8 @@ from . import arxiv, config, db, embed, enrich, openalex, sources
 
 log = logging.getLogger("paperscroll.jobs")
 
-STATUS: dict = {"state": "idle", "step": "", "ingest": "", "embed": "", "s2": "", "openalex": "", "last_sync": None,
-                "last_error": None}
+STATUS: dict = {"state": "idle", "step": "", "ingest": "", "embed": "", "s2": "", "openalex": "", "openreview": "",
+                "last_sync": None, "last_error": None}
 _stop = threading.Event()
 _run_lock = threading.Lock()
 
@@ -24,9 +24,40 @@ def _utc(s: str) -> datetime:
 
 def _unsynced() -> set[str]:
     synced = set(json.loads(db.kv_get("synced_cats") or "[]"))
-    for c in json.loads(db.kv_get("synced_src") or "[]"):      # bioRxiv / medRxiv / journals ("biorxiv.*" = all)
+    for c in json.loads(db.kv_get("synced_src") or "[]"):      # bioRxiv / medRxiv / journals / conferences ("biorxiv.*" = all)
         synced.add(c[:-2] if c.endswith(".*") else c)
     return set(config.load()["categories"]) - synced
+
+
+def _prune(now: datetime, window: int, cats: list[str]) -> None:
+    """Drop what is older than the window (never a liked, saved or annotated paper). Conference papers arrive in one
+    batch and never age out: they leave when their conference is not followed any more."""
+    cutoff = (now - timedelta(days=window + 2)).isoformat()
+    with db.writer() as w:
+        w.execute("DELETE FROM papers WHERE published < ? AND source IS NOT 'openreview' AND id NOT IN "
+                  "(SELECT id FROM interactions WHERE liked=1 OR saved=1 OR comment IS NOT NULL)", (cutoff,))
+    _drop_unfollowed_conferences(cats)
+
+
+def _drop_unfollowed_conferences(cats: list[str]) -> int:
+    """Papers that exist only on OpenReview and belong to no conference the user follows any more. Everything else in
+    the library leaves when it ages out; these do not age, so this is how they go. Liked, saved and annotated ones stay."""
+    con = db.connect()
+    if con.execute("SELECT 1 FROM papers INDEXED BY papers_src WHERE source='openreview' LIMIT 1").fetchone() is None:
+        con.close()
+        return 0
+    ours = {r["id"] for r in con.execute("SELECT id FROM papers INDEXED BY papers_src WHERE source='openreview'")}
+    keep = {r["id"] for r in con.execute("SELECT id FROM interactions WHERE liked=1 OR saved=1 OR comment IS NOT NULL")}
+    followed = {c for c in cats if c.startswith("openreview.") and c.count(".") == 1}
+    for c in followed:   # a conference paper's categories are exactly its code, so this is a seek in papers_cats
+        keep |= {r["id"] for r in con.execute("SELECT id FROM papers INDEXED BY papers_cats WHERE categories=?", (c,))}
+    con.close()
+    stale = list(ours - keep)
+    if stale:
+        with db.writer() as w:
+            w.executemany("DELETE FROM papers WHERE id=?", [(i,) for i in stale])
+        log.info("removed %d papers of unfollowed conferences", len(stale))
+    return len(stale)
 
 
 def run_pipeline(full: bool = False) -> None:
@@ -59,7 +90,7 @@ def run_pipeline(full: bool = False) -> None:
             arxiv.ingest(old_cats, since, now, progress=prog)
 
         if any(not sources.is_arxiv_cat(c) for c in all_cats):
-            STATUS["step"] = "bioRxiv / medRxiv / 期刊"
+            STATUS["step"] = "bioRxiv / medRxiv / 期刊 / OpenReview"
             sources.ingest_all(all_cats, window, full, progress=prog, status=STATUS)
             STATUS["step"] = "Europe PMC 全文"
             sources.resolve_fulltext(_stop, STATUS)
@@ -68,10 +99,7 @@ def run_pipeline(full: bool = False) -> None:
         embed.embed_pending(_stop, STATUS)
 
         STATUS["step"] = "pruning"
-        cutoff = (now - timedelta(days=window + 2)).isoformat()
-        with db.writer() as w:
-            w.execute("DELETE FROM papers WHERE published < ? AND id NOT IN "
-                      "(SELECT id FROM interactions WHERE liked=1 OR saved=1 OR comment IS NOT NULL)", (cutoff,))
+        _prune(now, window, all_cats)
         embed.INDEX.reload()
         try:
             from . import fulltext
@@ -126,7 +154,7 @@ def start() -> None:
     threading.Thread(target=embed.INDEX.reload, name="index-load", daemon=True).start()
     threading.Thread(target=embed.model, daemon=True).start()   # warm the model so the first topic is fast
     threading.Thread(target=_scheduler, daemon=True).start()
-    # catch up on start: never synced, categories changed, or last sync > 12 h ago
+    # catch up on start: never synced, a category or source was added since, or last sync > 12 h ago
     last = STATUS["last_sync"]
     stale = (not last) or (datetime.now() - datetime.fromisoformat(last) > timedelta(hours=12))
     synced = set(json.loads(db.kv_get("synced_cats") or "[]"))
@@ -135,7 +163,7 @@ def start() -> None:
         # fresh install: the first-run page asks for the field (categories) first; saving it starts the sync
         log.info("waiting for the first-run setup before the first sync")
         return
-    if stale or set(config.load()["categories"]) - synced:
+    if stale or _unsynced():   # every source counts (arXiv codes alone would start a sync at each launch once a journal or a conference is followed)
         trigger()
 
 

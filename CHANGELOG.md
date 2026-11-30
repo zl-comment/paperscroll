@@ -2,6 +2,27 @@
 
 PaperScroll is actively maintained; this file lists user-visible changes. Dates are UTC+8.
 
+## Unreleased
+
+- Conferences from OpenReview (设置 → OpenReview 会议). Follow conferences — ICLR, NeurIPS and ICML 2024–2026 are
+  preset, any other one is added by its venue id — and swipe one conference's accepted papers a screen at a time
+  (*会议* in the feed's header): by similarity to your topic, by the reviewers' mean score or newest first; what was
+  shown counts as seen, *重刷这一届* starts over. Cards carry the conference stamp, the presentation (Oral / Spotlight /
+  Poster), the reviewers' mean score and the link to the OpenReview forum; the picture is the PDF's first page and the
+  reader shows the PDF. A paper that is already in the library from arXiv is not shown twice: its arXiv card only gains
+  the conference and the reviews. Papers that are not on arXiv are stored with an `openreview:` id and appear in the
+  会议 feed only. Optional: also the public rejected and withdrawn submissions. Conference papers do not age out; they
+  go when their conference is unfollowed. Needs an OpenReview account (anonymous requests are stopped by OpenReview's
+  human-verification page); an account with two-step verification cannot log in unattended.
+- Fix: once a journal, a bioRxiv / medRxiv subject or a conference was followed, the server started a sync at every
+  launch (only the arXiv codes were compared with the synced ones).
+- Pairing (设置 → 手机连接): a second QR code, *Tailscale*, next to the Wi-Fi one. A camera opens only the address a
+  pairing link starts with, and the fallback addresses inside the link are tried by the Android app alone, so iPhones
+  on a Wi-Fi that keeps devices apart (campuses, offices) or away from home could never get past the first address.
+  Scan it with Tailscale switched on on the phone. Also: the *Tailscale HTTPS* address is now listed only when
+  `https://<name>` really answers (it used to appear whenever port 443 accepted a connection, which Tailscale does
+  with nothing behind it).
+
 ## 0.5.1 — 2026-11-30
 
 - Starting the app no longer shows an empty page: a start-up screen appears as soon as the page arrives and says

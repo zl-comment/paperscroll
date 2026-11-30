@@ -198,6 +198,7 @@ def status():
     oa = con.execute("SELECT COUNT(*) c FROM papers WHERE oa_at IS NOT NULL").fetchone()["c"]
     con.close()
     cfg = config.load()
+    from . import openreview
     return {"papers": total, "indexed": len(INDEX.ids), "s2_enriched": enriched, "newest": newest,
             "job": jobs.STATUS, "categories": cfg["categories"], "window_days": cfg["window_days"],
             "sync_times": cfg["sync_times"], "has_s2_key": bool(cfg.get("s2_api_key")),
@@ -205,7 +206,25 @@ def status():
             # only the last 4 characters, so you can see which key is saved (every request here is from a paired device)
             "keys": {k: _tail(cfg.get(f"{k}_api_key")) for k in ("openalex", "s2", "deepl")},
             "openalex_usage": _oa_usage(),
-            "translate_lang": cfg.get("translate_lang", "ZH-HANS"), "oa_enriched": oa, "web_version": web_version()}
+            "translate_lang": cfg.get("translate_lang", "ZH-HANS"), "oa_enriched": oa, "web_version": web_version(),
+            "openreview": _openreview_status(cfg, openreview)}
+
+
+def _openreview_status(cfg: dict, openreview) -> dict:
+    """The OpenReview account (its email partly masked) and how many conferences are followed."""
+    email = (cfg.get("openreview_email") or "").strip()
+    at = email.find("@")
+    masked = email[:2] + "•••" + (email[at:] if at > 0 else "") if email else ""
+    followed = []
+    for code in openreview.followed():
+        try:
+            name = openreview.venue(code)[1]
+        except openreview.OpenReviewError:
+            name = code
+        followed.append({"code": code, "name": name})
+    return {"login": openreview.configured(), "email": masked,
+            "all": bool(cfg.get("openreview_all")), "venues": len(followed), "followed": followed,
+            "presets": [{"code": k, "name": v[1]} for k, v in openreview.VENUES.items()]}
 
 
 class ConfigIn(BaseModel):
@@ -215,9 +234,13 @@ class ConfigIn(BaseModel):
     openalex_api_key: str | None = None
     deepl_api_key: str | None = None
     translate_lang: str | None = None
+    openreview_email: str | None = None
+    openreview_password: str | None = None     # only when typed: the field is left blank to keep the saved one
+    openreview_all: bool | None = None         # also the public rejected / withdrawn submissions
+    openreview_venues: dict | None = None      # conferences added by venue id: code -> {"id", "name"?}
 
 
-CAT_RE = re.compile(r"^[a-z\-]+(\.[A-Za-z0-9\-]+)?$")   # arXiv codes, biorxiv.neuroscience, journal.S137773608
+CAT_RE = re.compile(r"^[a-z\-]+(\.[A-Za-z0-9\-]+)?$")   # arXiv codes, biorxiv.neuroscience, journal.S137773608, openreview.iclr-2026
 
 
 def _tail(v: str | None) -> str | None:
@@ -242,10 +265,20 @@ def openalex_check(k: KeyCheckIn):
 
 @app.put("/api/config")
 def put_config(c: ConfigIn):
+    from . import openreview
     cfg = config.load()
+    venues = dict(cfg.get("openreview_venues") or {})
+    if c.openreview_venues:
+        for code, v in c.openreview_venues.items():
+            vid = str((v or {}).get("id") or "").strip()
+            if not openreview.CODE_RE.match(code) or not openreview.VENUE_ID_RE.match(vid):
+                raise HTTPException(400, f"invalid conference: {code}")
+            venues[code] = {"id": vid, "name": (str(v.get("name") or "") or openreview.guess_name(vid)).strip()[:60]}
     if c.categories is not None:
         cats = [x.strip() for x in c.categories if x.strip()]
-        bad = [x for x in cats if not CAT_RE.match(x)]
+        known = set(openreview.VENUES) | set(venues)
+        bad = [x for x in cats if not CAT_RE.match(x)
+               or (x.startswith("openreview.") and x.count(".") == 1 and x.split(".", 1)[1] not in known)]
         if bad or not cats:
             raise HTTPException(400, f"invalid categories: {bad}")
         cfg["categories"] = list(dict.fromkeys(cats))
@@ -257,6 +290,16 @@ def put_config(c: ConfigIn):
         cfg["openalex_api_key"] = c.openalex_api_key.strip()
     if c.deepl_api_key is not None:
         cfg["deepl_api_key"] = c.deepl_api_key.strip()
+    if c.openreview_email is not None:
+        cfg["openreview_email"] = c.openreview_email.strip()
+    if c.openreview_password:
+        cfg["openreview_password"] = c.openreview_password.strip()
+    if c.openreview_email is not None or c.openreview_password:
+        openreview.forget()   # another account: the token that was kept is for the old one
+    if c.openreview_all is not None:
+        cfg["openreview_all"] = bool(c.openreview_all)
+    if c.openreview_venues:
+        cfg["openreview_venues"] = venues
     if c.translate_lang is not None:
         from .translate import LANGS
         if c.translate_lang not in LANGS:
@@ -314,6 +357,65 @@ async def feed(f: FeedIn):
         c["explore"] = c["id"] in exp
         c["why"] = why.get(c["id"], {})
     return {"cards": cards, "indexed": len(INDEX.ids), "job": jobs.STATUS}
+
+
+# ------------------------------------------------------------------ one conference at a time (OpenReview)
+
+@app.get("/api/venues")
+def venues():
+    """The followed conferences for the 会议 sheet."""
+    from . import openreview
+    return {"venues": rank.venues(), "configured": openreview.configured(), "job": jobs.STATUS}
+
+
+class VenueFeedIn(BaseModel):
+    code: str
+    n: int = 6
+    order: str = "rel"      # rel: most similar to the topic first | rating: the reviewers' mean score | new: newest first
+
+
+@app.post("/api/venue_feed")
+async def venue_feed(f: VenueFeedIn):
+    """The 会议 feed: the next papers of one conference that were not shown yet."""
+    from . import openreview
+    if not INDEX.ready.is_set():   # just started: the library is still loading in the background
+        await asyncio.to_thread(INDEX.ready.wait, 90)
+    try:
+        ids, why = await asyncio.to_thread(rank.venue_feed, f.code, max(1, min(20, f.n)),
+                                           f.order if f.order in ("rel", "rating", "new") else "rel")
+    except openreview.OpenReviewError as ex:
+        raise HTTPException(400, str(ex))
+    task = asyncio.ensure_future(figures.ensure(ids))   # arXiv papers matched to the conference may lack their figure
+    try:
+        await asyncio.wait_for(asyncio.shield(task), 1.5)
+    except asyncio.TimeoutError:
+        pass
+    cards = rank.cards_for(ids)
+    for c in cards:
+        c["explore"] = False
+        c["why"] = why.get(c["id"], {})
+    return {"cards": cards, "job": jobs.STATUS}
+
+
+class VenueIn(BaseModel):
+    code: str
+
+
+@app.post("/api/venue/reset_seen")
+def venue_reset_seen(v: VenueIn):
+    """Start a conference over: forget that its papers were shown."""
+    return {"ok": True, "papers": rank.reset_venue_seen(v.code)}
+
+
+class OpenReviewCheckIn(BaseModel):
+    venue_id: str | None = None    # a conference being added (otherwise the followed ones are checked)
+
+
+@app.post("/api/openreview/check")
+def openreview_check(c: OpenReviewCheckIn):
+    """Log in with the saved account and look up the followed conferences (or the one being added)."""
+    from . import openreview
+    return openreview.check(c.venue_id)
 
 
 @app.get("/api/recsys")
@@ -505,17 +607,22 @@ def library(kind: str = "all"):
 
 
 def _bibtex(c: dict) -> str:
+    if (c.get("or") or {}).get("bibtex"):   # OpenReview ships the camera-ready entry of an accepted paper
+        return c["or"]["bibtex"].strip() + "\n"
     year = (c["published"] or "0000")[:4]
     last = (c["first_author"].split() or ["anon"])[-1]
     first_word = re.sub(r"[^A-Za-z]", "", (c["title"].split() or ["x"])[0]).lower()
     key = re.sub(r"[^A-Za-z0-9]", "", f"{last}{year}{first_word}")
     esc = lambda s: (s or "").replace("{", "\\{").replace("}", "\\}")
-    lines = [f"@misc{{{key},", f"  title = {{{esc(c['title'])}}},", f"  author = {{{' and '.join(c['authors'])}}},",
-             f"  year = {{{year}}},", f"  eprint = {{{c['id']}}},", "  archivePrefix = {arXiv},",
-             f"  primaryClass = {{{c['primary']}}},", f"  url = {{{c['arxiv_url']}}},"]
+    common = [f"  title = {{{esc(c['title'])}}},", f"  author = {{{' and '.join(c['authors'])}}},", f"  year = {{{year}}},"]
+    if c.get("source") == "openreview":   # a conference paper that is not on arXiv
+        lines = [f"@inproceedings{{{key},", *common, f"  booktitle = {{{esc(c['venue'])}}},", f"  url = {{{c['page_url']}}},"]
+    else:
+        lines = [f"@misc{{{key},", *common, f"  eprint = {{{c['id']}}},", "  archivePrefix = {arXiv},",
+                 f"  primaryClass = {{{c['primary']}}},", f"  url = {{{c['arxiv_url']}}},"]
     if c.get("doi"):
         lines.append(f"  doi = {{{c['doi']}}},")
-    if c.get("venue"):
+    if c.get("venue") and c.get("source") != "openreview":
         lines.append(f"  note = {{{esc(c['venue'])}}},")
     return "\n".join(lines) + "\n}\n"
 
@@ -538,7 +645,8 @@ def export(kind: str = "all", fmt: str = "bibtex"):
         parts = [f"# PaperScroll 导出 {stamp}\n"]
         for c in cards:
             flags = " ".join(x for x, y in (("❤", c["liked"]), ("★", c["saved"])) if y)
-            parts.append(f"## {c['title']} {flags}\n\n- arXiv: [{c['id']}]({c['arxiv_url']}) · {c['published']}"
+            where = "OpenReview" if c.get("source") == "openreview" else "arXiv"
+            parts.append(f"## {c['title']} {flags}\n\n- {where}: [{c['id']}]({c['arxiv_url']}) · {c['published']}"
                          + (f" · {c['venue']}" if c["venue"] else "")
                          + f"\n- Authors: {', '.join(c['authors'][:8])}{' et al.' if c['n_authors'] > 8 else ''}\n"
                          + (f"- 笔记: {c['note']}\n" if c["note"] else "")

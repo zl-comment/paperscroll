@@ -2,11 +2,12 @@
 
 * bioRxiv and medRxiv preprints, from their official API (api.biorxiv.org), by subject.
 * Peer-reviewed journals (a curated list of leading journals per field, journals.json), from OpenAlex.
+* Conference papers from OpenReview (openreview.py), followed by conference.
 
 They are stored in the same table as arXiv papers with an id that cannot clash with an arXiv id ("doi:10.1101/…",
 or "openalex:W…" when a work has no DOI) and with category codes in the same dotted style, so following,
 recommending and pruning work the same way:  biorxiv.neuroscience, medrxiv.epidemiology, journal.S137773608
-(an OpenAlex source id). Following the bare prefix (biorxiv, medrxiv, journal) follows all of it."""
+(an OpenAlex source id), openreview.iclr-2026. Following the bare prefix (biorxiv, medrxiv, journal) follows all of it."""
 from __future__ import annotations
 
 import html
@@ -44,7 +45,7 @@ MEDRXIV_SUBJECTS = [
     "transplantation", "urology"]
 JOURNALS: list[dict] = json.loads((Path(__file__).with_name("journals.json")).read_text("utf-8"))
 JOURNAL_BY_ID = {j["id"]: j for j in JOURNALS}
-PREFIXES = ("biorxiv", "medrxiv", "journal")
+PREFIXES = ("biorxiv", "medrxiv", "journal", "openreview")
 
 
 def slug(s: str) -> str:
@@ -60,12 +61,14 @@ def is_arxiv_id(pid: str) -> bool:
 
 
 def split(cats: list[str]) -> dict:
-    """{"arxiv": [...], "biorxiv": [slugs] | ["*"], "medrxiv": [...], "journal": [source ids] | ["*"]}"""
-    out = {"arxiv": [], "biorxiv": [], "medrxiv": [], "journal": []}
+    """{"arxiv": [...], "biorxiv": [slugs] | ["*"], "medrxiv": [...], "journal": [source ids] | ["*"],
+    "openreview": [conference codes]}"""
+    out = {"arxiv": [], "biorxiv": [], "medrxiv": [], "journal": [], "openreview": []}
     for c in cats:
         head, _, rest = c.partition(".")
         if head in PREFIXES:
-            out[head].append(rest or "*")
+            if head != "openreview" or rest:   # a conference is followed one by one; there is no "all of OpenReview"
+                out[head].append(rest or "*")
         else:
             out["arxiv"].append(c)
     return out
@@ -276,11 +279,25 @@ def ingest_journals(source_ids: list[str], since: datetime, until: datetime, pro
 
 def ingest_all(cats: list[str], window_days: int, full: bool, progress=None, status=None) -> int:
     """Fetch every non-arXiv source the user follows: the whole window for newly followed codes, otherwise from
-    three days before the last successful fetch of that source."""
+    three days before the last successful fetch of that source. Conferences (OpenReview) are fetched whole, at most
+    every six hours: their papers come out in one batch."""
     parts = split(cats)
     now = datetime.now(timezone.utc)
     synced = set(json.loads(db.kv_get("synced_src") or "[]"))
     n = 0
+    if parts["openreview"]:
+        from . import openreview
+        try:
+            done, got = openreview.ingest(parts["openreview"], bool(config.load().get("openreview_all")), full, progress, status)
+        except Exception as ex:   # a bug in the OpenReview ingest must not keep bioRxiv / medRxiv / journals from syncing
+            log.exception("openreview ingest failed")
+            if status is not None:
+                status["openreview"] = f"OpenReview：失败：{ex!r}"[:160]
+        else:
+            synced |= {f"openreview.{c}" for c in done}
+            n += got
+            if done:
+                db.kv_set("last_openreview", now.isoformat(timespec="seconds"))
     for name in ("biorxiv", "medrxiv", "journal"):
         codes = parts[name]
         if not codes:
@@ -339,14 +356,20 @@ SUBJECT_ZH = {
     "respiratory-medicine": "呼吸医学", "rheumatology": "风湿病学", "sexual-and-reproductive-health": "性与生殖健康",
     "sports-medicine": "运动医学", "surgery": "外科学", "toxicology": "毒理学", "transplantation": "器官移植", "urology": "泌尿外科学",
 }
-SOURCE_NAMES = {"biorxiv": "bioRxiv", "medrxiv": "medRxiv", "journal": "期刊"}
+SOURCE_NAMES = {"biorxiv": "bioRxiv", "medrxiv": "medRxiv", "journal": "期刊", "openreview": "OpenReview"}
 
 
 def code_label(code: str) -> str:
-    """Short display name of a non-arXiv category code (journal name, or the subject in Chinese)."""
+    """Short display name of a non-arXiv category code (journal or conference name, or the subject in Chinese)."""
     head, _, rest = code.partition(".")
     if head == "journal":
         return JOURNAL_BY_ID.get(rest, {}).get("name", "期刊")
+    if head == "openreview":
+        from . import openreview
+        try:
+            return openreview.venue(rest)[1]
+        except openreview.OpenReviewError:
+            return rest
     if head in ("biorxiv", "medrxiv"):
         return SUBJECT_ZH.get(rest, rest.replace("-", " "))
     return code

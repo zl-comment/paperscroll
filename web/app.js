@@ -139,7 +139,8 @@
 
   // ---------------------------------------------------------------- feed
   const feedEl = $("#feed");
-  const state = { cards: [], loading: false, offline: false, current: null, enterTs: 0, pin: null, serial: ls.get("serial", 0) };
+  const state = { cards: [], loading: false, offline: false, current: null, enterTs: 0, pin: null, serial: ls.get("serial", 0),
+    venue: null, venueInfo: null, venueOrder: "rel" };   // 会议 mode: the conference being swiped, its figures, the order
 
   // numbers and SOTA claims are what the eye should land on
   // Soft hyphens from TeX patterns: justified English then breaks inside long words instead of
@@ -154,7 +155,8 @@
     if (w.reason === "interest" && w.label) bits.push(`你常看 <i>${esc(w.label)}</i>`);
     else if (w.reason === "session") bits.push(w.label ? `接着刚才的 <i>${esc(w.label)}</i>` : "接着你刚才在看的");
     else if (w.reason === "author" && w.label) bits.push(`你喜欢过 <i>${esc(w.label)}</i> 的论文`);
-    if (w.top != null && !bits.length) bits.push(`相关度 前 ${pct(w.top)}`);
+    else if (w.reason === "venue" && w.label) bits.push(`你正在刷 <i>${esc(w.label)}</i>`);
+    if (w.top != null && (w.reason === "venue" || !bits.length)) bits.push(`相关度 前 ${pct(w.top)}`);
     if (w.hits && w.hits.length) bits.push(`提到 ${w.hits.map((h) => `<i>${esc(h)}</i>`).join("、")}`);
     return bits.length ? `<span class="w-lb">为何推荐</span>${bits.join(" · ")}` : "";
   }
@@ -171,6 +173,10 @@
     if (g.code_soon) f.push(`<span class="fact">代码待公开</span>`);
     if (g.pages) f.push(`<span class="fact">${g.pages} 页${g.figures ? ` · ${g.figures} 图` : ""}</span>`);
     if (c.citations) f.push(`<span class="fact">${c.citations} 引用</span>`);
+    const or = c.or;   // what OpenReview adds to a conference paper
+    if (or && or.url) f.push(`<button class="fact link" data-u="${esc(or.url)}">OpenReview ↗</button>`);
+    if (or && or.rating != null) f.push(`<span class="fact">评审均分 ${(+or.rating).toFixed(1)}${or.n ? ` · ${or.n} 份` : ""}</span>`);
+    if (or && or.status_zh) f.push(`<span class="fact">${esc(or.status_zh)}</span>`);
     return f.join("");
   }
 
@@ -202,7 +208,7 @@
       : `<p class="tldr" lang="en" data-act="detail" ${r()}>${hi(c.tldr)}</p>`;
     const used = new Set(Object.values(c.roles || {}));
     const rest = rows.length && d !== "min" ? (c.sents || []).filter((_, k) => !used.has(k)).join(" ") : "";
-    const kinds = (g.kinds || []).map((k) => `<span class="kind">${esc(k)}</span>`).join("");
+    const kinds = [c.or && c.or.type, ...(g.kinds || [])].filter(Boolean).map((k) => `<span class="kind">${esc(k)}</span>`).join("");   // Oral / Spotlight / Poster lead
     const why = whyHTML(c);
     const facts = factsHTML(c);
     const folio = `<div class="folio" ${r()}><span class="no">No.${String(idx).padStart(4, "0")}</span><span>${esc(c.primary)}</span>
@@ -410,7 +416,7 @@
     ls.set("serial", state.serial);
     feedEl.appendChild(frag);
     requestAnimationFrame(refitAll);
-    if (!state.offline) ls.set("cache", state.cards.slice(-40));
+    if (!state.offline && !state.venue) ls.set("cache", state.cards.slice(-40));   // the offline copy is of the main feed
     const first = $(".card", feedEl);
     if (first && state.cards.length <= cards.length) {
       first.classList.add("in");
@@ -445,23 +451,38 @@
     else if (!$(".card.skeleton", feedEl)) feedEl.insertAdjacentHTML("beforeend", skeletonHTML());   // visible "loading next" page at the end
     try {
       const pre = state.prefetch; state.prefetch = null;   // started at boot, in parallel with the profile
-      const r = await (pre || api("/api/feed", { method: "POST", body: { n: 6, pin: state.pin }, timeout: 40000 }));
+      const r = await (pre || (state.venue
+        ? api("/api/venue_feed", { method: "POST", body: { code: state.venue, n: 6, order: state.venueOrder }, timeout: 40000 })
+        : api("/api/feed", { method: "POST", body: { n: 6, pin: state.pin }, timeout: 40000 })));
       state.pin = null;
       if (state.offline) { state.offline = false; $(".offline-bar")?.remove(); }
+      if (state.venue) updateVenueInfo();
       if (!r.cards.length && !state.cards.length) {
         feedEl.innerHTML = "";
         const j = r.job || {};
-        showMsg(r.indexed === 0
-          ? `<div class="big">正在印刷第一期…</div><div class="small">${esc(j.step || "")} ${esc(j.ingest || "")} ${esc(j.embed || "")}<br>首次建库约 10–30 分钟</div><button class="btn ghost" id="retry">再试一次</button>`
-          : `<div class="big">这一期读完了</div><div class="small">在设置里放宽「时间」或「主题贴合」，或者重置已看记录</div><button class="btn ghost" id="retry">再试一次</button>`);
-        $("#retry")?.addEventListener("click", () => { showMsg(""); loadMore(); });
+        if (state.venue) {
+          const none = state.venueInfo && !state.venueInfo.papers;
+          showMsg(`<div class="big">${none ? "这一届还没有论文" : "这一届刷完了"}</div>
+            <div class="small">${none ? "保存设置后要等同步把论文拉下来，进度见设置页。" : `${esc(state.venueInfo?.name || "这一届会议")} 的论文都看过了。可以重刷一遍，或者换一届。`}</div>
+            <div class="btn-row">${none ? "" : `<button class="btn ghost" id="retry">重刷这一届</button>`}<button class="btn ghost" id="ven-switch">换一届</button></div>`);
+          $("#retry")?.addEventListener("click", async () => {
+            await api("/api/venue/reset_seen", { method: "POST", body: { code: state.venue } });
+            showMsg(""); updateVenueInfo(); loadMore();
+          });
+          $("#ven-switch")?.addEventListener("click", openVenues);
+        } else {
+          showMsg(r.indexed === 0
+            ? `<div class="big">正在印刷第一期…</div><div class="small">${esc(j.step || "")} ${esc(j.ingest || "")} ${esc(j.embed || "")}<br>首次建库约 10–30 分钟</div><button class="btn ghost" id="retry">再试一次</button>`
+            : `<div class="big">这一期读完了</div><div class="small">在设置里放宽「时间」或「主题贴合」，或者重置已看记录</div><button class="btn ghost" id="retry">再试一次</button>`);
+          $("#retry")?.addEventListener("click", () => { showMsg(""); loadMore(); });
+        }
       } else {
         showMsg("");
         appendCards(r.cards);
       }
     } catch (e) {
       $$(".card.skeleton", feedEl).forEach((x) => x.remove());
-      if (!state.cards.length) {
+      if (!state.cards.length && !state.venue) {
         const cache = ls.get("cache", []);
         if (cache.length) {
           state.offline = true;
@@ -637,6 +658,70 @@
     }
   }
 
+  // ---------------------------------------------------------------- 会议: one conference at a time (OpenReview)
+  // The conference being swiped takes the brand's place in the masthead; a tap on it (or on 会议) opens the list of
+  // followed conferences with the order and the way back to the everyday feed.
+  const VENUE_ORDERS = [["rel", "相关度"], ["rating", "评分"], ["new", "最新"]];
+  function renderVenueBar() {
+    const on = !!state.venue;
+    $("#venue-bar").classList.toggle("hidden", !on);
+    $("#btn-venues").classList.toggle("on", on);
+    $("#app").classList.toggle("venue", on);
+    if (!on) return;
+    const v = state.venueInfo || {};
+    $("#venue-bar").innerHTML = `<span class="vb-lb">会议</span>${esc(v.name || state.venue)}` +
+      (v.papers != null ? `<small>未读 ${v.unread.toLocaleString()} / ${v.papers.toLocaleString()}</small>` : "");
+  }
+  async function updateVenueInfo() {   // the unread count follows what was shown
+    if (!state.venue) return;
+    try {
+      const v = ((await api("/api/venues", { timeout: 15000 })).venues || []).find((x) => x.code === state.venue);
+      if (v) { state.venueInfo = v; renderVenueBar(); }
+    } catch { /* offline: the last count stays */ }
+  }
+  async function enterVenue(v) {
+    closeSheet();
+    state.venue = v.code; state.venueInfo = v;
+    renderVenueBar();
+    await refreshFeed(true);
+  }
+  async function exitVenue() {
+    closeSheet();
+    state.venue = null; state.venueInfo = null;
+    renderVenueBar();
+    await refreshFeed(true);
+  }
+  async function openVenues() {
+    openSheet(`<h3>按会议刷</h3>
+      <div class="row"><span>排序</span><div class="seg" id="ven-order">${VENUE_ORDERS.map(([k, l]) => `<button data-o="${k}" class="${state.venueOrder === k ? "on" : ""}">${l}</button>`).join("")}</div></div>
+      <p class="hint">选一届会议，一屏一篇往下刷；看过的记为已读，刷完了可以重刷。论文来自 OpenReview：在设置里关注会议。</p>
+      <div id="ven-list" class="ven-list"><div class="ven-empty">正在读取…</div></div>
+      <div class="btn-row">${state.venue ? `<button class="btn ghost" id="ven-exit">退出会议模式，回到日常推荐</button>` : ""}<button class="btn ghost small" id="ven-settings">去设置里关注会议</button></div>`);
+    $("#ven-order").addEventListener("click", (e) => {
+      const b = e.target.closest("button"); if (!b || b.dataset.o === state.venueOrder) return;
+      state.venueOrder = b.dataset.o;
+      $$("#ven-order button").forEach((x) => x.classList.toggle("on", x === b));
+      if (state.venue) { closeSheet(); refreshFeed(true); }
+    });
+    $("#ven-exit")?.addEventListener("click", exitVenue);
+    $("#ven-settings").addEventListener("click", () => { closeSheet(); showView("settings"); setTimeout(() => $("#or-section").scrollIntoView({ behavior: "smooth" }), 300); });
+    let r;
+    try { r = await api("/api/venues", { timeout: 15000 }); }
+    catch (e) { $("#ven-list").innerHTML = `<div class="ven-empty">连不上电脑：${esc(e.message)}</div>`; return; }
+    if (!r.venues.length) {
+      $("#ven-list").innerHTML = `<div class="ven-empty">${r.configured ? "还没有关注会议。在设置里选几届，保存后 PaperScroll 会把录用论文拉下来。" : "还没有填 OpenReview 账号，也没有关注会议：先在设置里填账号、选会议。"}</div>`;
+      return;
+    }
+    $("#ven-list").innerHTML = r.venues.map((v) => `<button class="ven-item${v.code === state.venue ? " on" : ""}" data-code="${esc(v.code)}">
+        <span class="n">${esc(v.name)}</span><span class="c">${v.papers ? (v.code === state.venue ? `未读 ${v.unread.toLocaleString()} / ` : "") + v.papers.toLocaleString() + " 篇" : "还没有论文"}</span></button>`).join("");
+    $$("#ven-list .ven-item").forEach((b) => b.addEventListener("click", () => {
+      const v = r.venues.find((x) => x.code === b.dataset.code);
+      if (v.code === state.venue) closeSheet(); else enterVenue(v);
+    }));
+  }
+  $("#btn-venues").addEventListener("click", openVenues);
+  $("#venue-bar").addEventListener("click", openVenues);
+
   // ---------------------------------------------------------------- refresh: button + pull-down on the first card
   async function refreshFeed(fromPull) {
     checkUpdate();
@@ -806,13 +891,14 @@
     for (const [k, v] of Object.entries(roles)) tag[v] = k[0];
     const sents = c.sents && c.sents.length ? c.sents : [c.abstract];
     const g = c.glance || {};
+    const kinds = [c.or && c.or.type, ...(g.kinds || [])].filter(Boolean);   // Oral / Spotlight / Poster lead
     const facts = factsHTML(c);
     openSheet(`
       <div class="kicker">${esc(c.primary)} · ${esc(c.published)}${c.venue ? " · " + esc(c.venue) : ""}${tierText(c) ? " · " + tierText(c) : ""}</div>
       <button class="tr-btn sheet-tr" aria-label="翻译这篇">译</button>
       <h3 lang="en">${esc(c.title)}</h3>
       ${c.fig ? `<figure class="sheet-fig" data-zoom="${esc(abs(c.fig))}"><img alt="Key figure" src="${esc(abs(c.fig))}" onerror="this.parentNode.remove()"></figure>` : ""}
-      ${g.name || (g.kinds || []).length ? `<div class="kick">${g.name ? `<span class="name">${esc(g.name)}</span>` : ""}${(g.kinds || []).map((k) => `<span class="kind">${esc(k)}</span>`).join("")}</div>` : ""}
+      ${g.name || kinds.length ? `<div class="kick">${g.name ? `<span class="name">${esc(g.name)}</span>` : ""}${kinds.map((k) => `<span class="kind">${esc(k)}</span>`).join("")}</div>` : ""}
       ${Object.keys(roles).length ? `<div class="legend"><span class="lg-p">问题</span><span class="lg-m">方法</span><span class="lg-r">结果</span><em>原文摘要，按句子作用着色</em></div>` : ""}
       <p class="abs" lang="en">${sents.map((t, i) => `<span class="${tag[i] ? "s-" + tag[i] : ""}">${hi(t)}</span>`).join(" ")}</p>
       <button class="read-full" data-full="html">读全文<span>正文 · 图表 · 公式，点段落即可翻译</span></button>
@@ -820,10 +906,11 @@
       <p class="authors-all">${c.authors.map(esc).join(", ")}</p>
       ${c.affiliations.length ? `<p class="meta-line">${c.affiliations.map(esc).join(" · ")}</p>` : ""}
       ${c.comment ? `<p class="meta-line">COMMENT · ${esc(c.comment)}</p>` : ""}
-      <p class="meta-line">${!c.source || c.source === "arxiv" ? `arXiv:${esc(c.id)} · ${esc(c.categories.join(" "))}` : `${esc(c.doi ? "DOI " + c.doi : c.id)} · ${esc((c.tags || []).join(" · "))}`}</p>
+      <p class="meta-line">${!c.source || c.source === "arxiv" ? `arXiv:${esc(c.id)} · ${esc(c.categories.join(" "))}` : c.source === "openreview" ? `OpenReview · ${esc((c.tags || []).join(" · "))}` : `${esc(c.doi ? "DOI " + c.doi : c.id)} · ${esc((c.tags || []).join(" · "))}`}</p>
       <div class="links">
         ${c.pdf_url && !/^(biorxiv|medrxiv)$/.test(c.source || "") ? `<button data-full="pdf">PDF</button>` : ""}
         <button data-u="${esc(c.page_url || c.arxiv_url)}">${esc(c.page_label || "arXiv 页面")}</button>
+        ${c.or && c.or.url && c.source !== "openreview" ? `<button data-u="${esc(c.or.url)}">OpenReview</button>` : ""}
         ${c.doi ? `<button data-u="https://doi.org/${esc(c.doi)}">DOI</button>` : ""}
       </div>`);
     $$("#sheet-content [data-u]").forEach((b) => b.addEventListener("click", () => openUrl(b.dataset.u)));
@@ -983,7 +1070,7 @@
     list.innerHTML = cards.map((c, i) => `
       <div class="lib-item" data-i="${i}">
         <div class="t"><span class="marks">${c.liked ? "♥" : ""}${c.saved ? "❘" : ""}</span>${esc(c.title)}</div>
-        <div class="s">${esc(c.first_author)}${c.n_authors > 1 ? " et al." : ""} · ${esc(c.published)}${c.venue ? " · " + esc(c.venue) : ""} · ${esc(c.id)}</div>
+        <div class="s">${esc(c.first_author)}${c.n_authors > 1 ? " et al." : ""} · ${esc(c.published)}${c.venue ? " · " + esc(c.venue) : ""} · ${c.source === "openreview" ? "OpenReview" : esc(c.id)}</div>
         ${c.note ? `<div class="n">${esc(c.note)}</div>` : ""}
       </div>`).join("");
     $$(".lib-item", list).forEach((el) => el.addEventListener("click", () => {
@@ -1035,6 +1122,8 @@
       cats = s.categories.slice(); catsLoaded = true; renderCats();
       $("#s-window").value = String(s.window_days);
       renderStatus(s);
+      renderOpenReview(s, true);
+      renderCats();   // again: a conference chip shows the name, which came with the status
       renderAbout();
       api("/api/recsys").then(renderRecsys).catch(() => { $("#s-recsys").textContent = "—"; });
       renderKeys(s);
@@ -1073,15 +1162,99 @@
   });
   function renderStatus(s) {
     renderKeys(s);
+    lastStatus = s;
     const j = s.job || {};
-    const st = j.state === "running" ? "同步中 · " + esc(j.step) + " " + esc(j.ingest || "") + " " + esc(j.step === "embedding" ? j.embed : j.step === "Semantic Scholar" ? j.s2 : j.step === "OpenAlex" ? j.openalex : "")
+    const st = j.state === "running" ? "同步中 · " + esc(j.step) + " " + esc(j.ingest || "") + " " + esc(j.step === "embedding" ? j.embed : j.step === "Semantic Scholar" ? j.s2 : j.step === "OpenAlex" ? j.openalex : /OpenReview/.test(j.step) ? (j.openreview || "") : "")
       : j.state === "error" ? "出错 " + esc(j.last_error) : "空闲";
     $("#s-status").innerHTML = `论文 ${s.papers.toLocaleString()} 篇 · 索引 ${s.indexed.toLocaleString()}<br>
       引用/出处补全：OpenAlex ${(s.oa_enriched || 0).toLocaleString()} · S2 ${s.s2_enriched.toLocaleString()}${j.openalex ? `<br>OpenAlex：${esc(j.openalex)}` : ""}<br>
       最新 ${esc((s.newest || "—").slice(0, 10))} · 上次同步 ${esc(j.last_sync || "—")}<br>
       每天 ${esc(s.sync_times.join(" / "))} 自动更新 · 状态 ${st}
       ${s.has_openalex_key ? "" : "<br>未设 OpenAlex key：用共享免费额度，每天补约 2 万篇"}`;
+    if (s.openreview) renderOpenReview(s, false);
   }
+  // OpenReview conferences: the account; the conferences followed (the presets by year, others by their venue id).
+  // The selection is kept here until 保存并同步 sends it together with the other categories.
+  let lastStatus = null, orVenues = [], orLoaded = false, orPending = {}, orNote = "";
+  const orCode = (id) => id.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);   // the server's rule (openreview.custom_code)
+  function orName(id) {   // "CoRL.cc/2025/Conference" -> "CoRL 2025"
+    const p = id.replace(/^\/+|\/+$/g, "").split("/");
+    const y = p.findIndex((x) => /^20\d\d$/.test(x));
+    const a = y > 0 ? p[y - 1].replace(/\.(cc|org|com|net|edu|ai)$/i, "") : p[0];
+    return y >= 0 ? `${a} ${p[y]}` : a;
+  }
+  function renderOpenReview(s, reload) {
+    const o = s.openreview;
+    if (!o) return;
+    if (reload || !orLoaded) { orVenues = (o.followed || []).map((v) => v.code); orPending = {}; orLoaded = true; }
+    $("#k-or").innerHTML = o.login ? `<b>已保存</b> <code>${esc(o.email)}</code> · 要换就填新的再保存` : "<span>还没有填 OpenReview 账号</span>";
+    $("#k-or").classList.toggle("on", !!o.login);
+    const presets = o.presets || [], byName = {};
+    for (const v of presets) (byName[v.name.split(" ")[0]] ||= []).push(v);
+    const known = new Set(presets.map((v) => v.code));
+    const custom = orVenues.filter((c) => !known.has(c));
+    $("#or-presets").innerHTML = Object.entries(byName).map(([acro, vs]) => `<div class="row"><span>${esc(acro)}</span><div class="seg">${
+      vs.map((v) => `<button data-code="${esc(v.code)}" class="${orVenues.includes(v.code) ? "on" : ""}">${esc(v.name.split(" ")[1])}</button>`).join("")}</div></div>`).join("");
+    const names = Object.fromEntries((o.followed || []).map((v) => [v.code, v.name]));
+    $("#or-custom-list").innerHTML = custom.map((c) => `<span class="chip"><b>OpenReview</b><span class="cn">${esc(orPending[c]?.name || names[c] || c)}</span><button data-code="${esc(c)}" aria-label="取消关注">×</button></span>`).join("");
+    $$("#or-all button").forEach((b) => b.classList.toggle("on", (b.dataset.v === "1") === !!o.all));
+    const j = s.job || {}, followed = o.followed || [];
+    $("#or-status").textContent = [orNote,
+      o.login ? `账号：${o.email}` : "还没有账号：填好后点「保存并同步」",
+      followed.length ? `已关注：${followed.map((v) => v.name).join("、")}` : "还没有关注会议",
+      j.openreview ? `上次同步：${j.openreview}` : "还没有同步过",
+      o.all ? "范围：录用论文 + 公开的被拒 / 撤稿投稿" : "范围：只拉录用论文"].filter(Boolean).join("\n");
+  }
+  const pickVenue = (code, on) => { orVenues = on ? [...new Set([...orVenues, code])] : orVenues.filter((c) => c !== code); renderOpenReview(lastStatus, false); };
+  $("#or-presets").addEventListener("click", (e) => { const b = e.target.closest("button[data-code]"); if (b) pickVenue(b.dataset.code, !orVenues.includes(b.dataset.code)); });
+  $("#or-custom-list").addEventListener("click", (e) => { const b = e.target.closest("button[data-code]"); if (b) pickVenue(b.dataset.code, false); });
+  $("#or-all").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; $$("#or-all button").forEach((x) => x.classList.toggle("on", x === b)); });
+  $("#or-add").addEventListener("click", () => {
+    const id = $("#or-custom").value.trim();
+    if (!id) return;
+    const code = orCode(id);
+    if (!/^[A-Za-z0-9_.\-/|]{3,120}$/.test(id) || code.length < 2) { toast("这不像一个会议 ID"); return; }
+    orPending[code] = { id, name: orName(id) };
+    if (!orVenues.includes(code)) orVenues.push(code);
+    $("#or-custom").value = "";
+    renderOpenReview(lastStatus, false);
+    toast(`已加入 ${orPending[code].name}，保存后同步时会核对`);
+  });
+  $("#or-custom").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#or-add").click(); } });
+  $("#or-check").addEventListener("click", async () => {   // checks what is SAVED: the account and the followed conferences
+    const box = $("#or-status");
+    box.textContent = "正在检查（用的是已保存的账号和会议）…";
+    const typed = $("#or-custom").value.trim();
+    try {
+      const r = await api("/api/openreview/check", { method: "POST", body: typed ? { venue_id: typed } : {}, timeout: 60000 });
+      const lines = [];
+      if (r.error) lines.push(r.error);
+      else {
+        for (const v of r.venues || []) lines.push(`${v.ok ? "✓" : "✗"} ${v.name}${v.ok ? "" : "：账号看不到这个会议，请核对会议 ID"}`);
+        if (r.custom) lines.push(`${r.custom.ok ? "✓" : "✗"} ${r.custom.name}（${typed}）${r.custom.ok ? "" : "：找不到这个会议 ID"}`);
+        if (!(r.venues || []).length && !r.custom) lines.push("账号可以用；还没有关注会议");
+      }
+      box.textContent = lines.join("\n");
+    } catch (e) { box.textContent = "检查失败：" + e.message; }
+  });
+  $("#s-or-save").addEventListener("click", async () => {
+    if (!catsLoaded) { toast("正在读取设置，稍等"); return; }
+    const body = { openreview_all: $("#or-all button.on")?.dataset.v === "1" };
+    const email = $("#s-or-email").value.trim(), pw = $("#s-or-pass").value;
+    if (email) body.openreview_email = email;
+    if (pw) body.openreview_password = pw;
+    if (Object.keys(orPending).length) body.openreview_venues = orPending;
+    body.categories = [...cats.filter((c) => !c.startsWith("openreview.")), ...orVenues.map((c) => "openreview." + c)];
+    if (!body.categories.length) { toast("至少选一个类目或会议"); return; }
+    try {
+      const s = await api("/api/config", { method: "PUT", body });
+      cats = s.categories.slice();
+      $("#s-or-pass").value = ""; $("#s-or-email").value = "";
+      orNote = "";
+      renderStatus(s); renderOpenReview(s, true); renderCats();
+      toast("已保存，后台开始同步");
+    } catch (e) { toast("保存失败：" + e.message); }
+  });
   // 手机连接: a QR code that pairs a phone with this computer (only shown in a desktop browser)
   function renderConnect(c) {
     const list = c.addresses || [];
@@ -1263,11 +1436,13 @@
     else t.value = t.value.trim() ? t.value.trim() + "; " + b.textContent : b.textContent;
   });
   const CAT_NAMES = Object.fromEntries((window.ARXIV_CATS || []).flatMap((g) => g.items.map(([k, , zh]) => [k, zh])));
-  // the code shown next to a category: arXiv's own code, or the source for bioRxiv / medRxiv / journals
-  const catCode = (k) => ({ journal: "期刊", biorxiv: "bioRxiv", medrxiv: "medRxiv" }[k.split(".")[0]] || k);
+  // the code shown next to a category: arXiv's own code, or the source for bioRxiv / medRxiv / journals / conferences
+  const catCode = (k) => ({ journal: "期刊", biorxiv: "bioRxiv", medrxiv: "medRxiv", openreview: "OpenReview" }[k.split(".")[0]] || k);
+  // a followed conference shows its name on the chip, like a category shows its Chinese name
+  const catZh = (c) => CAT_NAMES[c] || (c.startsWith("openreview.") ? (lastStatus?.openreview?.followed || []).find((v) => "openreview." + v.code === c)?.name : "");
   function renderCats() {
     renderTopicSugg();
-    $("#s-cats").innerHTML = cats.map((c, i) => `<span class="chip"><b>${esc(catCode(c))}</b>${CAT_NAMES[c] ? `<span class="cn">${esc(CAT_NAMES[c])}</span>` : ""}<button data-i="${i}" aria-label="删除 ${esc(c)}">×</button></span>`).join("");
+    $("#s-cats").innerHTML = cats.map((c, i) => `<span class="chip"><b>${esc(catCode(c))}</b>${catZh(c) ? `<span class="cn">${esc(catZh(c))}</span>` : ""}<button data-i="${i}" aria-label="删除 ${esc(c)}">×</button></span>`).join("");
   }
   // all arXiv categories by field, searchable in Chinese, English or by code
   function openCatPicker() {

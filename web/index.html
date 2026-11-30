@@ -68,8 +68,11 @@
   <main id="view-feed" class="view active">
     <header class="masthead">
       <div class="mast-title"><span class="mast-p">Paper</span><span class="mast-s">Scroll</span></div>
+      <!-- 会议 mode: the conference being swiped takes the brand's place; a tap reopens the list of conferences -->
+      <button class="venue-bar hidden" id="venue-bar" aria-label="正在刷的会议，点此切换或退出"></button>
       <div class="mast-right">
         <span class="read-count" id="read-count" title="今天读过的论文">今日 <b>0</b></span>
+        <button class="mast-btn" id="btn-venues" aria-label="按会议刷论文">会议</button>
         <button class="icon-btn" id="btn-refresh" aria-label="换一批">
           <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
         </button>
@@ -160,7 +163,7 @@
       <section>
         <h2>论文库</h2>
         <div id="s-status" class="status-box">…</div>
-        <label>同步这些 arXiv 类目（点 × 删除）</label>
+        <label>同步这些类目与来源（点 × 删除）</label>
         <div id="s-cats" class="chips"></div>
         <button id="s-cat-pick" class="btn ghost small">＋ 添加类目（按领域浏览）</button>
         <div class="row"><span>保留最近</span><select id="s-window"><option>30</option><option>60</option><option>90</option><option>180</option><option>365</option></select><span>天</span></div>
@@ -178,6 +181,26 @@
           <button id="s-reset-seen" class="btn ghost">重置已看</button>
         </div>
       </section>
+      <section id="or-section">
+        <h2>OpenReview 会议</h2>
+        <label>按会议刷论文：关注几届会议，PaperScroll 用你的 OpenReview 账号把录用论文拉下来（一届几千篇，带评审分数和录用档位）。已经在 arXiv 里的论文只在原卡片上打会议标签，不会重复出现。</label>
+        <label for="s-or-email">OpenReview 账号（邮箱。匿名访问会被 OpenReview 的人机验证拦下，所以必须登录）</label>
+        <input id="s-or-email" type="email" autocomplete="off" inputmode="email" placeholder="you@example.com">
+        <label for="s-or-pass">密码（留空不修改；只存在这台电脑的 data/config.json）</label>
+        <input id="s-or-pass" type="password" autocomplete="new-password" placeholder="openreview.net 的登录密码">
+        <div class="key-state" id="k-or"></div>
+        <label>关注的会议（点一下选中）</label>
+        <div id="or-presets"></div>
+        <div id="or-custom-list" class="chips"></div>
+        <div class="row or-add"><input id="or-custom" placeholder="其他会议的 ID，如 CoRL.cc/2025/Conference" autocomplete="off" spellcheck="false"><button id="or-add" class="btn ghost small">添加</button></div>
+        <label>会议 ID 在 OpenReview 会议页地址里：openreview.net/group?id= 后面的那一段。账号开了两步验证的，后台没法自动登录，请换一个没开的账号。</label>
+        <div class="row"><span>被拒稿件</span><div class="seg" id="or-all"><button data-v="0" class="on">只拉录用论文</button><button data-v="1">也拉公开的被拒 / 撤稿投稿</button></div></div>
+        <div class="status-box" id="or-status">…</div>
+        <div class="btn-row">
+          <button id="or-check" class="btn ghost small">检查账号和会议</button>
+          <button id="s-or-save" class="btn">保存并同步</button>
+        </div>
+      </section>
       <section id="server-section">
         <h2>连接</h2>
         <label for="s-server">这台手机连接的电脑</label>
@@ -191,7 +214,7 @@
         <div class="btn-row"><button id="s-check-update" class="btn ghost">检查更新</button><button id="s-do-update" class="btn hidden">立即更新</button></div>
         <label>更新只替换程序：论文库、喜欢、收藏、笔记和设置都保留，不会重建，装好后自动重新打开。</label>
       </section>
-      <p class="colophon">PaperScroll · 数据来自 arXiv、arXiv HTML、OpenAlex 与 Semantic Scholar<br>会议级别：CCF 推荐目录、CORE 排名<br>卡片只转述原文，以原文为准</p>
+      <p class="colophon">PaperScroll · 数据来自 arXiv、arXiv HTML、OpenAlex、Semantic Scholar 与 OpenReview<br>会议级别：CCF 推荐目录、CORE 排名<br>卡片只转述原文，以原文为准</p>
     </div>
   </main>
 

@@ -8,16 +8,41 @@ Runs on start (if the last sync is older than 12 h or categories changed) and at
    per page with ≥3 s between requests. New categories are backfilled over the whole window; existing ones are
    updated from three days before the newest paper. A newer version of a paper replaces the old record and is
    re-embedded if its text changed.
-2. **Embed** (`embed.py`) — [fastembed](https://github.com/qdrant/fastembed) runs
+2. **Conferences** (`openreview.py`) — for every followed conference (category code `openreview.<code>`), the accepted
+   papers are read from OpenReview's API with the account's token, 1,000 per request together with their reviews, at most
+   every six hours (a conference releases its papers in one batch). See [Conferences](#conferences-openreview).
+3. **Embed** (`embed.py`) — [fastembed](https://github.com/qdrant/fastembed) runs
    `paraphrase-multilingual-MiniLM-L12-v2` (384-d, ONNX, CPU) on *title + abstract*. Vectors are stored in SQLite
    and kept in memory as a normalised matrix (~75 MB for 50k papers).
-3. **Prune** — drops papers older than the window, except liked, saved or noted ones.
-4. **Enrich** — `openalex.py` looks papers up by their arXiv DOI (`10.48550/arXiv.<id>`, 50 per request) for citation
+4. **Prune** — drops papers older than the window, except liked, saved or noted ones. Conference papers never age
+   out: they go when their conference is no longer followed.
+5. **Enrich** — `openalex.py` looks papers up by their arXiv DOI (`10.48550/arXiv.<id>`, 50 per request) for citation
    counts and the published venue; merged works are matched through their locations. `enrich.py` optionally adds
    Semantic Scholar TL;DRs. Both back off on rate limits and resume on the next run.
-5. **Figures** (`figures.py`) — on demand, the first `figure` of the arXiv HTML version (and the authors'
+6. **Figures** (`figures.py`) — on demand, the first `figure` of the arXiv HTML version (and the authors'
    affiliations) is fetched, resized to ≤1280 px and cached. About 5% of papers have no HTML version and therefore
    no figure.
+
+## Conferences (OpenReview)
+
+OpenReview's API needs an account (anonymous requests are stopped by its human-verification page), so the email and
+password are in `data/config.json` and a token (good for an hour) is kept in memory; an account with two-step
+verification cannot log in unattended.
+
+A conference is a category code, `openreview.iclr-2026`, that maps to a venue id, `ICLR.cc/2026/Conference` (a preset, or
+one added in Settings with its name guessed from the id). The sync asks `GET /notes?content.venueid=<venue id>` for the
+accepted papers (or, with *被拒稿件* on, `invitation=<venue id>/-/<Submission>` for every public submission and tells
+them apart by their venue id and decision), `details=replies` bringing the reviews along, and stores per paper: the
+conference shown on the stamp, the presentation (Oral / Spotlight / Poster), the reviewers' mean score and how many
+there were, the decision, the forum link and the BibTeX OpenReview ships.
+
+A paper whose title matches an arXiv paper already in the library (case, punctuation and TeX ignored) is not stored
+again: the arXiv row only gets the conference's code in its categories and the OpenReview details in the `or_*`
+columns, so its card shows the conference stamp in the everyday feed. Everything else is stored with the id
+`openreview:<note id>`, its picture is the PDF's first page (the PDF comes from the API with the token) and the reader
+shows that PDF. These papers belong to the 会议 feed only: the feed's header lists the followed conferences with their
+unseen counts, and `rank.venue_feed` serves a conference's unseen papers best first — by cosine to the topic vector,
+by the reviewers' score or by date — marking them seen as it goes.
 
 ## Ranking (`rank.py`)
 
@@ -82,3 +107,7 @@ the feed is scrolling, because that makes scroll-snap jump back. English text is
 | GET | `/api/paper/{id}` · `/api/img/{id}` | one card · its key figure |
 | GET | `/api/library?kind=` | `like`, `save`, `note`, `hidden`, `all` |
 | GET | `/api/export?kind=&fmt=` | `bibtex`, `md`, `csv`, `json` |
+| GET | `/api/venues` | the followed conferences with their unseen counts |
+| POST | `/api/venue_feed` | the next batch of one conference `{code, n, order}` with `order` = `rel`, `rating` or `new` |
+| POST | `/api/venue/reset_seen` | show a conference's papers again `{code}` |
+| POST | `/api/openreview/check` | log in with the saved account and look up the saved conferences `{venue_id?}` |

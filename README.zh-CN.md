@@ -70,6 +70,13 @@ arXiv 每天上新几百篇，光看标题就要花很久。PaperScroll 把它�
 - 四个旋钮：时间、主题贴合度、成色（中稿 / 高引）、新鲜感；不时插入「邻近领域」卡片，避免信息茧房。
 - 每张卡都写明推荐理由，比如「相关度前 1% · 提到 *diffusion policy*」。
 
+**会议（OpenReview）**
+- 在设置里关注几届会议（预置 ICLR / NeurIPS / ICML 2024–2026，其他会议填会议 ID 添加），需要 OpenReview 账号
+  （匿名访问会被 OpenReview 的人机验证拦下）。
+- 信息流顶栏点「会议」，选一届，一屏一篇往下刷：按与你课题的相关度、评审均分或最新排序；看过的记为已读，刷完可以重刷。
+- 卡片带会议印章、录用档位（Oral / Spotlight / Poster）、评审均分和 OpenReview 链接；图是 PDF 首页。
+  已经在 arXiv 里的论文不会出现两次，只给原来的 arXiv 卡片打上会议标签。
+
 **收藏与导出**
 - 书房：喜欢 / 收藏 / 笔记 / 不感兴趣分栏，支持写旁注。
 - 导出 BibTeX、Markdown、CSV、JSON。
@@ -163,8 +170,9 @@ uv run python run.py         # 启动服务，并打印带配对令牌的地址 
 
 ## 隐私与安全
 
-- 你的课题、阅读记录和笔记只存在你自己的电脑上。对外请求只发往 arXiv、OpenAlex 和（若配置）Semantic Scholar，
-  内容只有论文编号。
+- 你的课题、阅读记录和笔记只存在你自己的电脑上。对外请求只发往 arXiv、OpenAlex、Semantic Scholar（填了 key 时）、
+  bioRxiv / medRxiv、Europe PMC、OpenReview（关注了会议时：账号登录和会议 ID）以及 DeepL（只发你要翻译的文字）；
+  除此之外内容只有论文编号。OpenReview 的邮箱和密码保存在这台电脑的 `data/config.json` 里。
 - 只有和电脑**配对过**的设备才能访问（扫码或 6 位配对码，配对码 10 分钟有效、最多试 5 次）。服务监听局域网，
   方便同一 Wi-Fi 的手机连接；不要把端口直接暴露到公网，在外面请用 Tailscale。详见 [docs/server.md](docs/server.md#security)。
 
@@ -177,9 +185,10 @@ uv run python run.py         # 启动服务，并打印带配对令牌的地址 
 - [x] Windows 桌面版安装包，扫码配对手机
 - [x] macOS / Linux 安装包（GitHub Actions 构建）
 - [x] Tailscale 分步引导、软件内一键更新
-- [ ] 期刊与会议论文（OpenAlex）、OpenReview
+- [x] 期刊论文（OpenAlex）、OpenReview 会议论文
 - [ ] 原生 iOS App（需要 Mac 和苹果开发者账号，欢迎贡献）
-- [ ] bioRxiv 等预印本，关注作者 / 会议
+- [x] bioRxiv / medRxiv 预印本；按会议关注
+- [ ] 其他预印本平台；关注作者
 
 欢迎在 Issue 里提需求，也欢迎认领其中一项直接提交 Pull Request。
 

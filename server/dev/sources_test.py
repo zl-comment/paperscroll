@@ -28,7 +28,7 @@ now = datetime.now(timezone.utc)
 
 # categories and codes
 s = sources.split(["cs.RO", "biorxiv.neuroscience", "medrxiv", "journal.S137773608"])
-check("split categories", s == {"arxiv": ["cs.RO"], "biorxiv": ["neuroscience"], "medrxiv": ["*"], "journal": ["S137773608"]}, s)
+check("split categories", s == {"arxiv": ["cs.RO"], "biorxiv": ["neuroscience"], "medrxiv": ["*"], "journal": ["S137773608"], "openreview": []}, s)
 check("labels", sources.code_label("journal.S137773608") == "Nature" and sources.code_label("biorxiv.neuroscience") == "神经科学")
 check("TeX in titles", texclean.clean_tex("P(Yes): 15$\\times$ Gains on $\\mathbb{R}^d$") == "P(Yes): 15× Gains on ℝᵈ")
 
