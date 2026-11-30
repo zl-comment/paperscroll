@@ -106,8 +106,17 @@
     <div class="settings">
       <section id="connect-section" class="hidden">
         <h2>手机连接</h2>
-        <label>用手机相机扫这个二维码，就能和这台电脑配对。安卓会打开（或提示安装）PaperScroll App；iPhone/iPad 在 Safari 里打开后点「分享」→「添加到主屏幕」。</label>
-        <div id="c-qr" class="qr"></div>
+        <label>用手机相机扫码，和这台电脑配对。手机和电脑在同一个 Wi-Fi（家里的路由器）扫「同一 Wi-Fi」那个；扫了打不开（校园网、公司网络常禁止设备互访），或者人在外面：手机打开 Tailscale 后扫「Tailscale」那个。安卓会打开（或提示安装）PaperScroll App；iPhone/iPad 在 Safari 里打开后点「分享」→「添加到主屏幕」。</label>
+        <div class="qrs">
+          <div class="qr-item" id="c-qr-item">
+            <div id="c-qr" class="qr"></div>
+            <div class="qr-cap"><b>同一 Wi-Fi</b><span>手机和电脑连着同一个路由器时用</span></div>
+          </div>
+          <div class="qr-item hidden" id="c-qr-ts-item">
+            <div id="c-qr-ts" class="qr"></div>
+            <div class="qr-cap"><b>Tailscale</b><span>手机打开 Tailscale 后扫这个：校园网、公司网络，或人在外面时用</span></div>
+          </div>
+        </div>
         <div class="pair-code"><span>或者在 App 里输入配对码</span><b id="c-code">—</b><span class="muted">10 分钟内有效</span></div>
         <div id="c-list" class="connect-list">…</div>
         <div id="ts-wizard" class="ts-wizard"></div>

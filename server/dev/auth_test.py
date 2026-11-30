@@ -54,6 +54,30 @@ with TestClient(app, base_url="http://192.168.1.23:8765") as c:
     check("connect lists LAN address", info["targets"] == ["http://192.168.1.23:8765"])
     check("pair url carries token and addresses", info["pair_url"].startswith("http://192.168.1.23:8765/pair?t=")
           and "a=http%3A%2F%2F192.168.1.23%3A8765" in info["pair_url"])
+    check("one pairing link without Tailscale", info["pair_urls"] == [{"url": info["pair_url"], "how": "同一 Wi-Fi"}])
+    # with Tailscale forwarding tailnet port 8766 to this server: a second pairing link that starts with the Tailscale
+    # address (a camera opens only what a link starts with: iPhones on a Wi-Fi that keeps devices apart need this one)
+    from urllib.parse import parse_qs, urlparse
+    no_ts = connect.tailscale_info
+    connect.tailscale_info = lambda: {"exe": "/usr/bin/true", "ip": "100.1.2.3", "name": "mac.ts.net", "state": "Running", "auth_url": None}
+    connect.serve_target = lambda exe=None: "127.0.0.1:8765"
+    connect._https_ok = lambda name: False
+    with_ts = c.get("/api/connect").json()
+    links = with_ts["pair_urls"]
+    listed = lambda url: parse_qs(urlparse(url).query)["a"][0].split(",")
+    check("a second pairing link over Tailscale", len(links) == 2 and links[1]["how"] == "Tailscale"
+          and links[1]["url"].startswith("http://100.1.2.3:8766/pair?t=" + tok + "&")
+          and listed(links[1]["url"]) == ["http://100.1.2.3:8766", "http://100.1.2.3:8765"])
+    check("the Wi-Fi link still comes first and lists every address", links[0]["how"] == "同一 Wi-Fi" and with_ts["pair_url"] == links[0]["url"]
+          and links[0]["url"].startswith("http://192.168.1.23:8765/pair?t=") and listed(links[0]["url"]) == with_ts["targets"]
+          and with_ts["targets"] == ["http://192.168.1.23:8765", "http://100.1.2.3:8766", "http://100.1.2.3:8765"])
+    check("an HTTPS name that does not answer is not offered", not any("https://" in a["url"] for a in with_ts["addresses"]))
+    connect._https_ok = lambda name: True
+    with_ts = c.get("/api/connect").json()
+    check("an HTTPS name that answers is offered, last", with_ts["addresses"][-1]["url"] == "https://mac.ts.net"
+          and with_ts["targets"][-1] == "https://mac.ts.net" and listed(with_ts["pair_urls"][1]["url"])[-1] == "https://mac.ts.net")
+    connect.tailscale_info, connect.serve_target = no_ts, (lambda exe=None: None)
+    del connect._https_ok
     code = info["pair"]["code"]
     check("6-digit code", len(code) == 6 and code.isdigit())
 

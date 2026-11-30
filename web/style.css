@@ -379,6 +379,14 @@ input:focus, textarea:focus, select:focus { border-color: var(--ink); }
 .qr { width: 196px; max-width: 60%; background: #fff; padding: 6px; margin: 4px 0 10px; }
 .qr:empty { display: none; }
 .qr svg { display: block; width: 100%; height: auto; }
+/* two ways in, two codes: the Wi-Fi one and (when Tailscale is set up) the Tailscale one for iPhones on networks
+   that keep devices apart, or away from home */
+.qrs { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px 18px; margin: 4px 0 12px; }
+.qr-item { display: flex; flex-direction: column; gap: 6px; width: 168px; max-width: 100%; }
+.qr-item .qr { width: 168px; max-width: 100%; margin: 0; }
+.qr-cap { font-size: 13px; line-height: 1.5; }
+.qr-cap b { display: block; font-family: var(--mono); font-size: 11.5px; font-weight: 500; letter-spacing: .06em; }
+.qr-cap span { color: var(--muted); }
 .pair-code { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; }
 .pair-code b { font-family: var(--mono); font-size: 26px; letter-spacing: .08em; color: var(--ink); }
 .pair-code span { color: var(--muted); font-size: 13px; }

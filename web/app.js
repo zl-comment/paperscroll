@@ -1090,14 +1090,37 @@
     $("#c-code").textContent = code ? code.slice(0, 3) + " " + code.slice(3) : "—";
     renderTsWizard(c);
     if (!c.pair_url) {
-      $("#c-qr").innerHTML = "";
+      $("#c-qr").innerHTML = ""; $("#c-qr-ts").innerHTML = "";
+      $("#c-qr-item").classList.add("hidden"); $("#c-qr-ts-item").classList.add("hidden");
       $("#c-list").innerHTML = `<p class="hint">手机还连不到这台电脑：让手机和电脑连同一个 Wi-Fi，或者按下面的步骤开启 Tailscale。</p>`;
       return;
     }
-    if (window.qrcode) {
-      const q = window.qrcode(0, "M"); q.addData(c.pair_url); q.make();
-      $("#c-qr").innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+    // One code per way in: a camera opens only the address a link starts with, and the fallback list inside the link
+    // is tried by the Android app alone. So iPhones on a Wi-Fi that keeps devices apart (or away from home) need a
+    // code whose link starts with the Tailscale address.
+    const links = c.pair_urls ? c.pair_urls.slice() : [{ url: c.pair_url, how: "同一 Wi-Fi" }];
+    if (!c.pair_urls) {   // a server started before this page: make the Tailscale link from the addresses it lists
+      const ts = (c.targets || []).filter((u) => /^http:\/\/100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(u));   // Tailscale's range
+      if (ts.length && !c.pair_url.startsWith(ts[0])) {
+        const q = new URL(c.pair_url).searchParams;
+        links.push({ url: `${ts[0]}/pair?t=${encodeURIComponent(q.get("t") || "")}&a=${encodeURIComponent(ts.join(","))}&n=${encodeURIComponent(c.name || "")}`, how: "Tailscale" });
+      }
     }
+    const draw = (id, url) => {
+      if (!window.qrcode) return;
+      const q = window.qrcode(0, "M"); q.addData(url); q.make();
+      $(id).innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+    };
+    const caption = (item, how) => {
+      $(".qr-cap b", item).textContent = how;
+      $(".qr-cap span", item).textContent = how === "Tailscale" ? "手机打开 Tailscale 后扫这个：校园网、公司网络，或人在外面时用" : "手机和电脑连着同一个路由器时用";
+    };
+    $("#c-qr-item").classList.remove("hidden");
+    caption($("#c-qr-item"), links[0].how);
+    draw("#c-qr", links[0].url);
+    const ts = links.find((p) => p.how === "Tailscale" && p.url !== links[0].url);
+    $("#c-qr-ts-item").classList.toggle("hidden", !ts);
+    if (ts) draw("#c-qr-ts", ts.url);
     $("#c-list").innerHTML = list.map((a) => `<div class="addr"><code>${esc(a.url)}</code><span>${esc(a.how)}</span></div>`).join("");
     fetch("/download/PaperScroll.apk", { method: "HEAD" }).then((r) => {
       if (r.ok) $("#c-apk").innerHTML = ` · 或<a href="/download/PaperScroll.apk">从这台电脑下载</a>`;
@@ -1121,7 +1144,7 @@
         ${step(3, "电脑：开启外网访问", done[2], `<p>${c.tailscale_taken ? "Tailscale 的 8766 端口已经转发到别的程序，PaperScroll 没有改动它。" : d ? "把 PaperScroll 通过 Tailscale 共享给你自己的设备（只有登录同一账号的设备能连）。" : `在终端运行：<code>tailscale serve --bg --tcp=8766 tcp://127.0.0.1:${c.port}</code>`}</p>${c.tailscale_error ? `<p class="err">${esc(c.tailscale_error)}</p>` : ""}${c.tailscale_taken ? "" : btn("ts-serve", "开启外网访问")}`)}
         <li><b>4</b><div><div class="ts-t">手机：安装 Tailscale，登录同一个账号</div>
           <p>iPhone / iPad：<a href="https://apps.apple.com/app/tailscale/id1470499037" target="_blank" rel="noopener">App Store</a> · 安卓：<a href="https://play.google.com/store/apps/details?id=com.tailscale.ipn" target="_blank" rel="noopener">Google Play</a>，没有 Google Play 的手机用 <a href="https://pkgs.tailscale.com/stable/#android" target="_blank" rel="noopener">官方 APK</a></p></div></li>
-        <li><b>5</b><div><div class="ts-t">手机：重新扫一次上面的二维码</div><p>${done[2] ? "二维码里已经带上 Tailscale 地址；以后不在同一个 Wi-Fi 时，App 会自动改用它。" : "做完前 3 步后二维码会带上 Tailscale 地址。"}</p></div></li>
+        <li><b>5</b><div><div class="ts-t">手机：重新扫一次上面的二维码</div><p>${done[2] ? "安卓 App 扫哪个都行，它会自己挑能连通的地址。iPhone / iPad 扫「Tailscale」那个二维码，以后不在同一个 Wi-Fi 时也能用。" : "做完前 3 步后会出现「Tailscale」二维码。"}</p></div></li>
       </ol><p class="hint ts-msg" id="ts-msg"></p>`;
     if (!d) return;
     const refresh = async () => { renderConnect(await api("/api/connect")); };

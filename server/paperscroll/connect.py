@@ -226,38 +226,68 @@ def computer_name() -> str:
     return socket.gethostname() or "PaperScroll"
 
 
+_HTTPS_OK: dict = {"name": None, "at": 0.0, "ok": False}
+
+
+def _https_ok(name: str) -> bool:
+    """Whether https://<name> really leads to this server. A TCP connection to port 443 succeeds as soon as Tailscale
+    runs (it listens there even with nothing behind it), so ask for /api/ping over TLS. A "no" costs a timeout, so it
+    is kept for ten minutes; a "yes" for one."""
+    import time
+    if _HTTPS_OK["name"] == name and time.time() - _HTTPS_OK["at"] < (60 if _HTTPS_OK["ok"] else 600):
+        return _HTTPS_OK["ok"]
+    try:
+        import httpx
+        r = httpx.get(f"https://{name}/api/ping", timeout=6)
+        ok = r.status_code == 200 and r.json().get("app") == "paperscroll"
+    except Exception:
+        ok = False
+    _HTTPS_OK.update(name=name, at=time.time(), ok=ok)
+    return ok
+
+
+def _pair_link(targets: list[str], name: str) -> str:
+    return (f"{targets[0]}/pair?t={quote(auth.token())}&a={quote(','.join(targets), safe='')}"
+            f"&n={quote(name)}")
+
+
 def addresses() -> dict:
     cfg = config.load()
     port = int(cfg.get("port", 8765))
     on_lan = cfg.get("host") in ("0.0.0.0", "::")
     shown: list[dict] = []     # listed on the settings page
     targets: list[str] = []    # handed to the phone app, tried in this order
-    if on_lan:
-        for k, ip in enumerate(lan_ips()[:3]):   # a computer on Wi-Fi and cable has several; the app tries all
-            if k == 0:
-                shown.append({"url": f"http://{ip}:{port}", "how": "同一 Wi-Fi（局域网）"})
-            targets.append(f"http://{ip}:{port}")
+    lan = [f"http://{ip}:{port}" for ip in lan_ips()[:3]] if on_lan else []   # Wi-Fi and cable: several
+    if lan:
+        shown.append({"url": lan[0], "how": "同一 Wi-Fi（局域网）"})
+        targets += lan
     ts = tailscale_info()
+    serving = bool(ts["ip"]) and _serves_us(ts["exe"], port)
+    ts_targets: list[str] = []
     if ts["ip"]:
-        if _serves_us(ts["exe"], port):
+        if serving:
             shown.append({"url": f"http://{ts['ip']}:{SERVE_PORT}", "how": "Tailscale（不在同一 Wi-Fi 时用）"})
-            targets.append(f"http://{ts['ip']}:{SERVE_PORT}")
+            ts_targets.append(f"http://{ts['ip']}:{SERVE_PORT}")
         elif not on_lan and not serve_target(ts["exe"]):
             shown.append({"url": f"http://{ts['ip']}:{SERVE_PORT}", "how": "Tailscale：还没转发，见下方命令",
                           "todo": f"tailscale serve --bg --tcp={SERVE_PORT} tcp://127.0.0.1:{port}"})
         if on_lan:
-            targets.append(f"http://{ts['ip']}:{port}")   # direct, if the firewall lets it through
-        if ts["name"] and _open(ts["name"], 443):
+            ts_targets.append(f"http://{ts['ip']}:{port}")   # direct, if the firewall lets it through
+        if ts["name"] and _https_ok(ts["name"]):
             shown.append({"url": f"https://{ts['name']}", "how": "Tailscale HTTPS（iPhone 推荐）"})
-            targets.append(f"https://{ts['name']}")
+            ts_targets.append(f"https://{ts['name']}")
+    targets += ts_targets
     targets = list(dict.fromkeys(targets))
     name = computer_name()
-    pair_url = None
-    if targets:
-        pair_url = (f"{targets[0]}/pair?t={quote(auth.token())}&a={quote(','.join(targets), safe='')}"
-                    f"&n={quote(name)}")
-    serving = bool(ts["ip"]) and _serves_us(ts["exe"], port)
-    return {"addresses": shown, "targets": targets, "pair_url": pair_url, "name": name,
+    # One pairing link per way in. A camera opens only the address a link starts with, and the fallback list (a=) is
+    # only tried by the Android app: so an iPhone needs a link that starts with the Tailscale address when the
+    # Wi-Fi is one that keeps devices apart (campuses, offices) or the phone is away.
+    pair_urls: list[dict] = []
+    for first, how in ((lan, "同一 Wi-Fi"), (ts_targets[:1], "Tailscale")):
+        if first:
+            pair_urls.append({"url": _pair_link(first + [t for t in ts_targets if t not in first], name), "how": how})
+    return {"addresses": shown, "targets": targets, "pair_urls": pair_urls,
+            "pair_url": pair_urls[0]["url"] if pair_urls else None, "name": name,
             "pair": auth.pair_code(), "tailscale": bool(ts["exe"]), "tailscale_on": bool(ts["ip"]),
             "tailscale_state": ts.get("state"), "tailscale_serving": serving,
             "tailscale_taken": bool(ts["ip"]) and not serving and _forward_in_use(ts["exe"]),
