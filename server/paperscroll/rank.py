@@ -469,7 +469,8 @@ def venues() -> list[dict]:
         ids = [r["id"] for r in con.execute(
             "SELECT id FROM papers INDEXED BY papers_cats WHERE instr(' ' || categories || ' ', ?) > 0", (f" openreview.{code} ",))]
         out.append({"code": code, "name": name, "papers": len(ids),
-                    "unread": sum(1 for i in ids if i not in seen and i not in hidden)})
+                    "unread": sum(1 for i in ids if i not in seen and i not in hidden),
+                    "note": db.kv_get(f"or_note_{code}") if not ids else None})   # why there are none, when the sync said so
     con.close()
     return out
 

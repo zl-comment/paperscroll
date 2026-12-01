@@ -23,6 +23,7 @@ from paperscroll import config, db, embed, jobs, openreview, rank, sources  # no
 
 EMAIL, PASSWORD = "reader@example.com", "correct horse"
 VID, STAGE = "ICLR.cc/2026/Conference", "ICLR.cc/2026/Conference/-/Submission"
+QUIET_VID = "QUIET.cc/2027/Conference"   # exists on OpenReview, shows no paper there
 MS = int(datetime(2026, 1, 22, tzinfo=timezone.utc).timestamp() * 1000)
 STATE = {"tokens": {}, "token_uses": 1000, "logins": 0, "gets": [], "limit_once": 1}   # token_uses: a token is good for this many calls
 PDF = (b"%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
@@ -116,6 +117,9 @@ class Fake(BaseHTTPRequestHandler):
         if u.path == "/groups":
             if q.get("id") == VID:
                 return self._send(200, {"groups": [{"id": VID, "content": {"submission_name": {"value": "Submission"}}}]})
+            if q.get("id") == QUIET_VID:   # a conference that keeps its submissions private, the way AAAI does
+                return self._send(200, {"groups": [{"id": QUIET_VID, "content": {
+                    "submission_name": {"value": "Submission"}, "public_submissions": {"value": False}}}]})
             return self._send(400, {"name": "GroupNotFoundError", "message": "Group was not found"})
         if u.path == "/notes":
             if "content.venueid" in q:
@@ -356,8 +360,12 @@ def main():
     check("status describes the OpenReview account", r["login"] and r["email"] == "re•••@example.com" and r["venues"] == 1 and len(r["presets"]) == 9, r)
     r = cli.post("/api/openreview/check", json={}).json()
     r2 = cli.post("/api/openreview/check", json={"venue_id": "NOPE.cc/2026/Conference"}).json()
-    check("check endpoint", r == {"ok": True, "venues": [{"code": "iclr-2026", "name": "ICLR 2026", "ok": True}], "custom": None}
-          and r2["custom"] == {"ok": False, "name": "NOPE 2026"} and r2["ok"] is False, (r, r2))
+    check("check endpoint: how many papers each conference shows, and whether a typed id exists",
+          r == {"ok": True, "venues": [{"code": "iclr-2026", "name": "ICLR 2026", "ok": True, "papers": 7, "private": False}], "custom": None}
+          and r2["custom"] == {"name": "NOPE 2026", "ok": False, "papers": -1, "private": False, "id": "NOPE.cc/2026/Conference"} and r2["ok"] is False, (r, r2))
+    r3 = cli.post("/api/openreview/check", json={"venue_id": QUIET_VID}).json()
+    check("…and a conference that exists but keeps its submissions private is told apart from a missing one",
+          r3["custom"] == {"name": "QUIET 2027", "ok": True, "papers": 0, "private": True, "id": QUIET_VID}, r3["custom"])
     r = cli.put("/api/config", json={"categories": ["cs.LG", "openreview.iclr-2026", "openreview.corl-2025"],
                                      "openreview_venues": {"corl-2025": {"id": "robot-learning.org/CoRL/2025/Conference"}}}).json()
     check("a conference can be added by its venue id", r["openreview"]["venues"] == 2
@@ -379,6 +387,30 @@ def main():
     cards = rank.cards_for(["openreview:a2", "2501.00001"])
     check("BibTeX: the entry OpenReview ships", _bibtex(cards[1]).startswith("@inproceedings{lovelace2026deep"))
     check("BibTeX: a conference paper without one", _bibtex(cards[0]).startswith("@inproceedings{") and "booktitle = {ICLR 2026}" in _bibtex(cards[0]))
+    # ---- a conference that shows nothing on OpenReview (AAAI & co. keep their submissions private), and a wrong id
+    c = config.load()
+    kept = list(c["categories"])
+    c["categories"] = ["cs.LG", "openreview.iclr-2026", "openreview.quiet-2027", "openreview.nope-2027"]
+    c["openreview_venues"] = {**(c.get("openreview_venues") or {}), "quiet-2027": {"id": QUIET_VID, "name": "QUIET 2027"},
+                              "nope-2027": {"id": "NOPE.cc/2027/Conference", "name": "NOPE 2027"}}
+    config.save(c)
+    done, _ = openreview.ingest(["iclr-2026", "quiet-2027", "nope-2027"], False, full=True)
+    notes_ = {k: db.kv_get(f"or_note_{k}") or "" for k in ("iclr-2026", "quiet-2027", "nope-2027")}
+    check("a conference that keeps its submissions private: said so", done == {"iclr-2026", "quiet-2027", "nope-2027"}
+          and "不公开投稿" in notes_["quiet-2027"] and "不公开投稿" not in notes_["iclr-2026"], notes_)
+    check("a conference id that leads nowhere: said so", "找不到这个会议 ID" in notes_["nope-2027"], notes_["nope-2027"])
+    check("the empty ones are remembered", json.loads(db.kv_get("openreview_empty")) == ["nope-2027", "quiet-2027"], db.kv_get("openreview_empty"))
+    vs = {v["code"]: v for v in rank.venues()}
+    check("the 会议 sheet gets the reason", vs["quiet-2027"]["papers"] == 0 and "不公开投稿" in vs["quiet-2027"]["note"]
+          and vs["iclr-2026"]["note"] is None, {k: (v["papers"], v["note"]) for k, v in vs.items()})
+    STATE["gets"].clear()
+    sources.ingest_all(c["categories"], 365, False)
+    asked = sorted(g[1].get("content.venueid") for g in STATE["gets"] if g[0] == "/notes")
+    check("at the next sync the empty ones are looked at again, the one with its papers is not (weekly)",
+          asked == sorted([QUIET_VID, "NOPE.cc/2027/Conference"]), asked)
+    c["categories"], c["openreview_venues"] = kept, {k: v for k, v in c["openreview_venues"].items() if not k.endswith("-2027")}
+    config.save(c)
+
     if figures._POOL is not None:                      # the PDF helper process: do not leave it to the interpreter's exit
         figures._POOL.shutdown(wait=True)
         figures._POOL = None

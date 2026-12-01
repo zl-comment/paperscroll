@@ -16,6 +16,11 @@ PaperScroll is actively maintained; this file lists user-visible changes. Dates 
   human-verification page); an account with two-step verification cannot log in unattended.
 - Fix: once a journal, a bioRxiv / medRxiv subject or a conference was followed, the server started a sync at every
   launch (only the arXiv codes were compared with the synced ones).
+- Conferences that show nothing (设置 → OpenReview 会议): a conference can exist on OpenReview and have no public
+  paper there — AAAI 2027, whose submissions are not public, showed 0 on 1 December 2026. The status and the 会议
+  sheet now say so instead of “0 篇”, a conference id that leads nowhere is told apart from one that merely has
+  nothing public yet, such conferences are looked at again at every sync (the weekly rule is for lists that exist),
+  and 检查账号和会议 reports how many papers each followed conference shows.
 - Pairing (设置 → 手机连接): a second QR code, *Tailscale*, next to the Wi-Fi one. A camera opens only the address a
   pairing link starts with, and the fallback addresses inside the link are tried by the Android app alone, so iPhones
   on a Wi-Fi that keeps devices apart (campuses, offices) or away from home could never get past the first address.

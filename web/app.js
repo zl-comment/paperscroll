@@ -713,7 +713,8 @@
       return;
     }
     $("#ven-list").innerHTML = r.venues.map((v) => `<button class="ven-item${v.code === state.venue ? " on" : ""}" data-code="${esc(v.code)}">
-        <span class="n">${esc(v.name)}</span><span class="c">${v.papers ? (v.code === state.venue ? `未读 ${v.unread.toLocaleString()} / ` : "") + v.papers.toLocaleString() + " 篇" : "还没有论文"}</span></button>`).join("");
+        <span class="n">${esc(v.name)}</span><span class="c">${v.papers ? (v.code === state.venue ? `未读 ${v.unread.toLocaleString()} / ` : "") + v.papers.toLocaleString() + " 篇" : esc(v.note ? "拉不到论文" : "还没有论文")}</span></button>`).join("")
+      + r.venues.filter((v) => !v.papers && v.note).map((v) => `<div class="ven-empty">${esc(v.note)}</div>`).join("");
     $$("#ven-list .ven-item").forEach((b) => b.addEventListener("click", () => {
       const v = r.venues.find((x) => x.code === b.dataset.code);
       if (v.code === state.venue) closeSheet(); else enterVenue(v);
@@ -1226,12 +1227,16 @@
     box.textContent = "正在检查（用的是已保存的账号和会议）…";
     const typed = $("#or-custom").value.trim();
     try {
-      const r = await api("/api/openreview/check", { method: "POST", body: typed ? { venue_id: typed } : {}, timeout: 60000 });
+      const r = await api("/api/openreview/check", { method: "POST", body: typed ? { venue_id: typed } : {}, timeout: 120000 });
       const lines = [];
+      // a conference can exist and still show nothing yet (AAAI 2027 did): said so, apart from a missing id
+      const say = (v) => !v.ok ? `✗ ${v.name}：账号看不到这个会议，请核对会议 ID`
+        : v.papers > 0 ? `✓ ${v.name}：公开 ${v.papers.toLocaleString()} 篇录用论文`
+        : `△ ${v.name}：找得到，但 OpenReview 上还没有公开的论文（0 篇${v.private ? "；这个会议不公开投稿" : ""}），暂时拉不到`;
       if (r.error) lines.push(r.error);
       else {
-        for (const v of r.venues || []) lines.push(`${v.ok ? "✓" : "✗"} ${v.name}${v.ok ? "" : "：账号看不到这个会议，请核对会议 ID"}`);
-        if (r.custom) lines.push(`${r.custom.ok ? "✓" : "✗"} ${r.custom.name}（${typed}）${r.custom.ok ? "" : "：找不到这个会议 ID"}`);
+        for (const v of r.venues || []) lines.push(say(v));
+        if (r.custom) lines.push(say(r.custom));
         if (!(r.venues || []).length && !r.custom) lines.push("账号可以用；还没有关注会议");
       }
       box.textContent = lines.join("\n");

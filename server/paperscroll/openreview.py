@@ -183,19 +183,50 @@ def venue_group(venue_id: str) -> dict | None:
     return groups[0] if groups else None
 
 
+def _public_papers(venue_id: str) -> int:
+    """How many of the conference's accepted papers the account can see on OpenReview."""
+    try:
+        return int(_get("/notes", {"content.venueid": venue_id, "limit": 1, "count": "true"}).get("count") or 0)
+    except OpenReviewError:
+        return -1
+
+
+def _keeps_private(group: dict | None) -> bool:
+    """Whether the conference does not make its submissions public while under review (most do not; a conference
+    may still publish the accepted ones afterwards, as ICML and CVPR do)."""
+    v = ((group or {}).get("content") or {}).get("public_submissions")
+    return (v.get("value") if isinstance(v, dict) else v) is False
+
+
+def _why_empty(venue_id: str, name: str) -> str:
+    """What to say in the status when a conference gave no papers: it is looked at again at every sync."""
+    group = venue_group(venue_id)
+    if group is None:
+        return f"{name}：OpenReview 上找不到这个会议 ID，请核对"
+    if _keeps_private(group):
+        return f"{name}：OpenReview 上还没有公开的论文（录用 0 篇；这个会议不公开投稿），每次同步会再看一眼"
+    return f"{name}：OpenReview 上还没有公开的录用论文，每次同步会再看一眼"
+
+
 def check(venue_id: str | None = None) -> dict:
-    """For 设置 → 检查账号和会议: logs in and looks up the followed conferences, or the one being added."""
+    """For 设置 → 检查账号和会议: logs in and looks up the followed conferences (and how many papers each shows),
+    or the one being added."""
     try:
         login()
+
+        def look(vid: str, name: str) -> dict:
+            group = venue_group(vid)
+            return {"name": name, "ok": group is not None,
+                    "papers": _public_papers(vid) if group is not None else -1, "private": _keeps_private(group)}
         venues = []
         for code in followed():
             vid, name = venue(code)
-            venues.append({"code": code, "name": name, "ok": venue_group(vid) is not None})
+            venues.append({**look(vid, name), "code": code})
         custom = None
         if venue_id:
             venue_id = venue_id.strip()
-            found = venue_group(venue_id) is not None if VENUE_ID_RE.match(venue_id) else False
-            custom = {"ok": found, "name": guess_name(venue_id)}
+            custom = ({**look(venue_id, guess_name(venue_id)), "id": venue_id} if VENUE_ID_RE.match(venue_id)
+                      else {"ok": False, "name": guess_name(venue_id), "papers": -1, "id": venue_id})
         return {"ok": all(v["ok"] for v in venues) and (custom is None or custom["ok"]), "venues": venues, "custom": custom}
     except OpenReviewError as ex:
         return {"ok": False, "error": str(ex)}
@@ -379,9 +410,12 @@ def ingest(codes: list[str], all_public: bool, full: bool = False, progress=None
         last = None
     done: set[str] = set()
     total = 0
+    empty = set(json.loads(db.kv_get("openreview_empty") or "[]"))   # conferences whose last look found no papers
     for code in codes:
         venue_id, name = venue(code)
-        if f"openreview.{code}" in synced and not full and last and datetime.now(timezone.utc) - last < timedelta(seconds=AGAIN_AFTER):
+        # a list that exists is read again at most once a week; one that was empty is looked at at every sync
+        if f"openreview.{code}" in synced and code not in empty and not full and last \
+                and datetime.now(timezone.utc) - last < timedelta(seconds=AGAIN_AFTER):
             continue
         if status is not None:
             status["openreview"] = f"{name}：正在拉取"
@@ -395,10 +429,21 @@ def ingest(codes: list[str], all_public: bool, full: bool = False, progress=None
                 break
             continue
         log.info("OpenReview %s: %d new, %d matched to arXiv papers", name, new, merged)
+        note = f"{name}：{new} 篇新论文，{merged} 篇已在 arXiv"
+        if new + merged == 0:   # nothing came: say why (AAAI & co. keep their submissions private on OpenReview)
+            empty.add(code)
+            try:
+                note = _why_empty(venue_id, name)
+            except OpenReviewError as ex:
+                note = f"{name}：{ex}"
+        else:
+            empty.discard(code)
+        db.kv_set(f"or_note_{code}", note)
         if status is not None:
-            status["openreview"] = f"{name}：{new} 篇新论文，{merged} 篇已在 arXiv"
+            status["openreview"] = note[:160]
         done.add(code)
         total += new + merged
+    db.kv_set("openreview_empty", json.dumps(sorted(empty)))
     return done, total
 
 
