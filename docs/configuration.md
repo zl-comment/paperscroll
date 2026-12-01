@@ -15,7 +15,7 @@
 | | font size | 14–21 px; the card re-flows to fit |
 | 翻译 (Translation) | 译成 | the language cards, the close reading and selected text are translated into |
 | | 用哪个 | 自动 · 大模型 · DeepL (自动 = the chat model when its key is set, else DeepL) |
-| | 服务商 · 接口地址 · 模型 · API key | any chat model with an OpenAI-compatible API. 智谱 (`glm-4.7-flash`, free), DeepSeek, 豆包 and OpenAI are a choice; anything else by address and model ([get a Zhipu key](https://bigmodel.cn/usercenter/proj-mgmt/apikeys), the standard API kind, not a Coding Plan key) |
+| | 服务商 · 接口地址 · 模型 · API key | any chat model with an OpenAI-compatible API. 智谱 `glm-4.7-flash` (free; crowded at busy hours, so a translation can take a while), 智谱 `glm-5.3-flash` and DeepSeek / 豆包 / OpenAI (pay per use, a resource pack covers the 智谱 one) are a choice; anything else by address and model ([get a Zhipu key](https://bigmodel.cn/usercenter/proj-mgmt/apikeys), the standard API kind, not a Coding Plan key) |
 | | DeepL API key | optional, the alternative to the chat model ([get one](https://www.deepl.com/pro-api)) |
 | 论文库 (Library) | arXiv categories | any arXiv category code, e.g. `cs.RO`, `eess.SY`, `q-bio.NC`; new ones are backfilled |
 | | retention window | 30 / 60 / 90 / 180 / 365 days; older papers are pruned unless liked, saved or noted (conference papers never age out) |
@@ -59,7 +59,8 @@ Created on first start. Edit it while the server is stopped, or use the app for 
 | `translate_provider` | `auto` | `auto`, `llm` or `deepl`: which of the two translates |
 | `llm_base_url`, `llm_api_key`, `llm_model` | empty | a chat model on an OpenAI-compatible API, for translation (e.g. `https://open.bigmodel.cn/api/paas/v4` and `glm-4.7-flash`) |
 | `llm_max_tokens` | `0` | output limit sent to the chat model; `0` = the service's own default |
-| `llm_workers` | `0` | requests sent to the chat model at once (`0` = 4). The 智谱 choice sets 1: its free model is allowed very few at a time (see your account's 速率限制 page) |
+| `llm_workers` | `0` | requests sent to the chat model at once (`0` = what the service allows by its choice: 1 for the free 智谱 model, else 4) |
+| `llm_extra` | `{}` | sent with every request to the chat model (`{}` = the choice's own, e.g. thinking switched off for 智谱 and DeepSeek, whose models think by default) |
 | `s2_api_key` | empty | without a key Semantic Scholar is usually rate-limited and simply skipped |
 | `openreview_email`, `openreview_password` | empty | the OpenReview account the conferences are read with (Settings → OpenReview 会议) |
 | `openreview_all` | `false` | also store the public rejected / withdrawn submissions, not only the accepted papers |

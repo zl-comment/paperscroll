@@ -30,6 +30,14 @@ PaperScroll is actively maintained; this file lists user-visible changes. Dates 
   chosen. Requests to an address on this computer bypass the system proxy, so a local model (Ollama & co.) works.
   At most `llm_workers` requests go out at once (the default is 4; the 智谱 choice sets 1, since its free model is
   allowed few), and requests refused together do not retry together.
+- Translation, continued. Today's chat models think before they answer by default, which for a translation only costs
+  time and tokens (measured on the free glm-4.7-flash: 14 s and 699 output tokens for one sentence with thinking, 1.6 s
+  and 16 without), so thinking is switched off for the services where it is on by default (智谱, DeepSeek). Strings go
+  in groups of up to 3,000 characters. The free model refuses most requests on a busy day ("该模型当前访问量过大",
+  HTTP 429): such an answer is retried up to eight times over about half a minute, and the reader is told the model
+  is crowded, not that money is missing; a missing balance, a used-up quota or a missing real-name verification are
+  told apart and not retried. The interface waits longer for a translation. A second 智谱 choice, `glm-5.3-flash`
+  (pay per use, covered by a resource pack), is offered for when the free model is too crowded.
 
 ## 0.5.1 — 2026-11-30
 

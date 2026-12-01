@@ -31,7 +31,8 @@ DEFAULTS = {
     "llm_api_key": "",
     "llm_model": "",
     "llm_max_tokens": 0,            # 0 = the service's default limit
-    "llm_workers": 0,              # requests sent at once (0 = 4); a free model is often allowed one
+    "llm_workers": 0,              # requests sent at once (0 = the service's choice, else 4); a free model is often allowed one
+    "llm_extra": {},               # sent with every request ({} = the service's choice, e.g. thinking switched off)
     "sync_times": ["12:35", "23:30"],
     "host": "0.0.0.0",       # reachable from phones on the same Wi-Fi; every request needs the pairing token (auth.py)
     "auto_tailscale": False,  # desktop app: forward port 8766 over Tailscale automatically when Tailscale is signed in

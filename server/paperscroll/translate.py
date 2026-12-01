@@ -36,23 +36,29 @@ LANG_NAMES = {
 }
 SOURCE_NAMES = {"EN": "English"}
 
-# services with an OpenAI-compatible chat API, offered as a choice in Settings (max_tokens 0 = the service's default
-# limit; workers = requests sent at once: a free model is allowed very few at a time, see the service's rate limits)
+# services with an OpenAI-compatible chat API, offered as a choice in Settings. max_tokens: output limit sent (0 =
+# the service's default). workers: requests at once, a free model is allowed very few. extra: sent with every request:
+# today's chat models think before they answer by default, which for a translation only costs time and tokens
+# (measured on glm-4.7-flash: 14 s and 699 output tokens with thinking, 1.6 s and 16 without), so it is switched off.
 PROVIDERS = [
-    {"id": "zhipu", "name": "智谱 GLM（glm-4.7-flash 免费）", "base_url": "https://open.bigmodel.cn/api/paas/v4",
-     "model": "glm-4.7-flash", "max_tokens": 4096, "workers": 1,
+    {"id": "zhipu", "name": "智谱 GLM（glm-4.7-flash，免费）", "base_url": "https://open.bigmodel.cn/api/paas/v4",
+     "model": "glm-4.7-flash", "max_tokens": 4096, "workers": 1, "extra": {"thinking": {"type": "disabled"}},
      "doc": "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"},
-    {"id": "deepseek", "name": "DeepSeek", "base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash",
-     "max_tokens": 4096, "workers": 4, "doc": "https://platform.deepseek.com/api_keys"},
-    {"id": "doubao", "name": "火山引擎 豆包", "base_url": "https://ark.cn-beijing.volces.com/api/v3", "model": "doubao-seed-2.0-mini",
-     "max_tokens": 4096, "workers": 4, "doc": "https://console.volcengine.com/ark"},
-    {"id": "openai", "name": "OpenAI", "base_url": "https://api.openai.com/v1", "model": "gpt-5-nano",
+    {"id": "zhipu-paid", "name": "智谱 GLM（glm-5.3-flash，按量计费，可用资源包）", "base_url": "https://open.bigmodel.cn/api/paas/v4",
+     "model": "glm-5.3-flash", "max_tokens": 4096, "workers": 4, "extra": {"thinking": {"type": "disabled"}},
+     "doc": "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"},
+    {"id": "deepseek", "name": "DeepSeek（deepseek-flash，按量计费）", "base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash",
+     "max_tokens": 4096, "workers": 4, "extra": {"thinking": {"type": "disabled"}}, "doc": "https://platform.deepseek.com/api_keys"},
+    {"id": "doubao", "name": "火山引擎 豆包（doubao-seed-2.0-mini，按量计费）", "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+     "model": "doubao-seed-2.0-mini", "max_tokens": 4096, "workers": 4, "doc": "https://console.volcengine.com/ark"},
+    {"id": "openai", "name": "OpenAI（gpt-5-nano，按量计费）", "base_url": "https://api.openai.com/v1", "model": "gpt-5-nano",
      "max_tokens": 0, "workers": 4, "doc": "https://platform.openai.com/api-keys"},
 ]
 
-CHUNK_CHARS = 1500   # strings go to the chat model in small groups: short answers stay faithful and within any output limit
-CHUNK_TEXTS = 8
+CHUNK_CHARS = 3000   # strings go to the chat model in small groups: short answers stay faithful and within any output limit
+CHUNK_TEXTS = 12
 WORKERS = 4          # groups in parallel by default (llm_workers): a section of the reader is some forty paragraphs
+BUSY_TRIES = 8       # asks for one group when the model keeps answering "too busy" (429): a free model often does
 
 
 class TranslateError(Exception):
@@ -87,14 +93,24 @@ def _key() -> str:
     return k
 
 
-def _llm() -> tuple[str, str, str, int]:
-    """(base URL, model, key, requests at once) of the chat model."""
+def _preset(base: str, model: str) -> dict:
+    """The service whose address and model these are, {} for any other (the user's own address or model)."""
+    return next((p for p in PROVIDERS if p["base_url"] == base.rstrip("/") and p["model"] == model), {})
+
+
+def _llm() -> tuple[str, str, str, int, dict, int]:
+    """(base URL, model, key, requests at once, what is sent with every request, output limit) of the chat model.
+    What the settings leave open is taken from the service that has this address and model."""
     cfg = config.load()
     key = (cfg.get("llm_api_key") or "").strip()
     model, base = (cfg.get("llm_model") or "").strip(), (cfg.get("llm_base_url") or "").strip()
     if not (key and model and base):
         raise TranslateError("大模型翻译还没有填完整：接口地址、模型和 key 都要有")
-    return base.rstrip("/"), model, key, max(1, int(cfg.get("llm_workers") or WORKERS))
+    p = _preset(base, model)
+    return (base.rstrip("/"), model, key,
+            int(cfg.get("llm_workers") or 0) or p.get("workers") or WORKERS,
+            cfg.get("llm_extra") or p.get("extra") or {},
+            int(cfg.get("llm_max_tokens") or 0) or p.get("max_tokens") or 0)
 
 
 def _h(lang: str, text: str, xml: bool = False) -> str:
@@ -131,21 +147,22 @@ def translate(texts: list[str], lang: str, source: str | None = "EN", xml: bool 
 
     which = provider()
     if which == "llm":
-        base, model, key, workers = _llm()
+        base, model, key, workers, extra, mt = _llm()
         items = [(i, texts[i]) for i in todo]
 
         def run(chunk):   # in a worker thread: translate a group; what the model got wrong is tried alone
+            ask = (base, model, key, lang, source, xml, extra, mt)
             try:
                 try:
-                    trs = _chat(base, model, key, [t for _, t in chunk], lang, source, xml)
+                    trs = _chat(base, model, key, [t for _, t in chunk], lang, source, xml, extra, mt)
                     if len(trs) != len(chunk):
                         raise _Bad("count")
                 except _Bad:
-                    return [(i, _alone(base, model, key, t, lang, source, xml)) for i, t in chunk]
+                    return [(i, _alone(t, *ask)) for i, t in chunk]
                 res = []
                 for (i, src), tr in zip(chunk, trs):
                     if xml and not _same_marks(src, tr):   # a formula mark lost or moved: once more, alone
-                        tr = _alone(base, model, key, src, lang, source, xml)
+                        tr = _alone(src, *ask)
                     res.append((i, tr))
                 return res
             except TranslateError as ex:
@@ -228,14 +245,37 @@ def _parse_array(content) -> list[str]:
     return arr
 
 
-def _http_error(r: httpx.Response) -> str:
+def _refusal(r: httpx.Response) -> tuple[str, bool]:
+    """What to tell the reader about an answer that is not 200, and whether asking again may help. Services word
+    their refusals differently, so both their error code and their message are looked at: Zhipu answers an
+    overloaded free model with 429 and code 1305 ("访问量过大"), an account without money with 1113, a missing
+    real-name verification with 1211; OpenAI words a used-up quota "insufficient_quota"."""
+    code = r.status_code
     try:
-        msg = str(r.json().get("error", {}).get("message") or r.json().get("message") or "")
+        e = r.json().get("error") or {}
+        e = e if isinstance(e, dict) else {"message": str(e)}
+        ecode, msg = str(e.get("code") or ""), str(e.get("message") or r.json().get("message") or "")
     except Exception:
-        msg = r.text[:80]
-    base = {401: "大模型接口不认这个 key（401）", 403: "这个 key 没有权限，或额度用完了（403）",
-            404: "接口地址或模型名不对（404）", 429: "大模型接口限流，或额度用完了（429）"}.get(r.status_code, f"大模型接口 HTTP {r.status_code}")
-    return base + (f"：{msg[:80]}" if msg else "")
+        ecode, msg = "", r.text[:80]
+    low = msg.lower()
+    tail = f"：{msg[:80]}" if msg else ""
+    if ecode == "1113" or any(w in msg for w in ("余额不足", "欠费", "充值")) or any(w in low for w in ("insufficient_quota", "billing", "exceeded your current quota")):
+        return f"账户余额或额度不够：这个模型要付费，需要到服务商那里充值（{code}）{tail}", False
+    if ecode == "1211" or "实名" in msg:
+        return f"需要先在服务商的平台上完成实名认证（{code}）{tail}", False
+    if code == 401:
+        return f"大模型接口不认这个 key（401）{tail}", False
+    if code == 403:
+        return f"这个 key 没有权限调用这个模型（403）{tail}", False
+    if code == 404:
+        return f"接口地址或模型名不对（404）{tail}", False
+    if code == 429:
+        if ecode in ("1305", "1304", "1310") or any(w in msg for w in ("访问量过大", "频率", "并发", "稍后再试")) \
+                or any(w in low for w in ("rate limit", "too many requests", "overloaded")):
+            # the usual case for a free model: not short of money, just crowded
+            return f"这个模型现在用的人太多（限流 429），不必付费，稍等一会儿再试{tail}", True
+        return f"大模型接口限流（429）：请求太频繁，稍等再试{tail}", True
+    return f"大模型接口 HTTP {code}{tail}", code in (500, 502, 503, 504)
 
 
 def _trust_env(base: str) -> bool:
@@ -250,14 +290,16 @@ def _trust_env(base: str) -> bool:
         return host not in ("localhost",) and not host.endswith((".local", ".lan", ".home", ".internal"))
 
 
-def _chat(base: str, model: str, key: str, texts: list[str], lang: str, source: str | None, xml: bool) -> list[str]:
-    """The strings translated by the chat model, as a list of the same length."""
+def _chat(base: str, model: str, key: str, texts: list[str], lang: str, source: str | None, xml: bool,
+          extra: dict | None = None, max_tokens: int = 0) -> list[str]:
+    """The strings translated by the chat model, as a list of the same length. extra goes with every request
+    (e.g. thinking switched off); max_tokens is the output limit, 0 for the service's own."""
     body = {"model": model, "messages": [{"role": "system", "content": _prompt(lang, source, xml)},
                                          {"role": "user", "content": json.dumps(texts, ensure_ascii=False)}]}
-    mt = int(config.load().get("llm_max_tokens") or 0)
-    if mt > 0:
-        body["max_tokens"] = mt
-    for attempt in range(4):
+    body.update(extra or {})
+    if max_tokens > 0:
+        body["max_tokens"] = max_tokens
+    for attempt in range(BUSY_TRIES):
         try:
             with httpx.Client(timeout=90, trust_env=_trust_env(base)) as client:
                 r = client.post(base + "/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"})
@@ -270,17 +312,21 @@ def _chat(base: str, model: str, key: str, texts: list[str], lang: str, source: 
                 raise TranslateError("大模型接口的返回不是 OpenAI 兼容的格式（缺少 choices[0].message.content）")
             trs = _parse_array(content)
             return [_X.sub(lambda m: f'<x i="{m.group(1)}"/>', t) for t in trs] if xml else trs
-        if r.status_code in (429, 500, 502, 503, 504) and attempt < 3:
-            time.sleep(1.5 * 2 ** attempt + (random.uniform(0, 1.5) if r.status_code == 429 else 0))   # jitter: requests refused together do not retry together
-            continue
-        raise TranslateError(_http_error(r))
+        why, again = _refusal(r)
+        if not again or attempt == BUSY_TRIES - 1:
+            raise TranslateError(why)
+        if r.status_code == 429:   # crowded: a free model refuses most requests at busy hours, and it takes its time
+            time.sleep(min(8, 2 * (attempt + 1)) + random.uniform(0, 1.5))
+        else:                     # a hiccup on the service's side
+            time.sleep(1.5 * 2 ** attempt)
     raise TranslateError("大模型接口暂时不可用")
 
 
-def _alone(base: str, model: str, key: str, src: str, lang: str, source: str | None, xml: bool) -> str | None:
+def _alone(src: str, base: str, model: str, key: str, lang: str, source: str | None, xml: bool,
+           extra: dict | None = None, max_tokens: int = 0) -> str | None:
     """One string on its own; None when the model still fails or loses a formula mark (the original is kept then)."""
     try:
-        tr = _chat(base, model, key, [src], lang, source, xml)[0]
+        tr = _chat(base, model, key, [src], lang, source, xml, extra, max_tokens)[0]
     except (_Bad, TranslateError, IndexError) as ex:
         log.info("translation of one string failed: %r", ex)
         return None

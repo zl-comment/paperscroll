@@ -65,10 +65,12 @@ class Fake(BaseHTTPRequestHandler):
                 return self._send(401, {"error": {"message": "Invalid API key"}})
             if self.path != "/v1/chat/completions":
                 return self._send(404, {"error": {"message": "Not found"}})
-            if STATE["status"]:   # statuses the service returns first, e.g. [500, 500]
-                return self._send(STATE["status"].pop(0), {"error": {"message": "the service is busy"}})
+            if STATE["status"]:   # what the service answers first: a status, or (status, error code, message)
+                s = STATE["status"].pop(0)
+                code, ecode, msg = s if isinstance(s, tuple) else (s, "", "the service is busy")
+                return self._send(code, {"error": {"code": ecode, "message": msg}})
             texts = json.loads(body["messages"][1]["content"])
-            STATE["reqs"].append({"model": body.get("model"), "max_tokens": body.get("max_tokens"),
+            STATE["reqs"].append({"model": body.get("model"), "max_tokens": body.get("max_tokens"), "thinking": body.get("thinking"),
                                   "system": body["messages"][0]["content"], "n": len(texts), "chars": sum(map(len, texts))})
             out = ["译" + t for t in texts]
             fence, drop, loose = STATE["fence"], STATE["drop"], STATE["loose"]
@@ -136,6 +138,17 @@ def main():
     check("the chat model without its address: a message", e is not None and "填完整" in e, e)
     cfg_set(llm_base_url=base, llm_model="test-model")
     take()
+    zhipu = next(p for p in tr.PROVIDERS if p["id"] == "zhipu")
+    cfg_set(llm_base_url=zhipu["base_url"], llm_model=zhipu["model"], llm_max_tokens=0, llm_workers=0)
+    got = tr._llm()   # no request: only what would be sent, and how
+    check("a known service brings its own output limit, one request at a time for its free model, and thinking switched off",
+          got[0] == zhipu["base_url"] and got[2] == KEY and got[3:] == (1, {"thinking": {"type": "disabled"}}, 4096), got[3:])
+    cfg_set(llm_base_url=base, llm_model="test-model")
+    check("a service of the user's own: four at a time, nothing extra, no output limit", tr._llm()[3:] == (tr.WORKERS, {}, 0), tr._llm()[3:])
+    cfg_set(llm_extra={"thinking": {"type": "disabled"}})
+    tr.translate(["Extra goes with the request."], "ZH-HANS")
+    check("what the settings add to every request is sent", take()[0]["thinking"] == {"type": "disabled"})
+    cfg_set(llm_extra={}, llm_max_tokens=4096)
 
     # ---- plain sentences
     two = ["Hello world.", "A second sentence, with 12.3% more."]
@@ -157,7 +170,7 @@ def main():
     # ---- grouping
     tr.translate([f"Paragraph {k} " + "word " * 130 for k in range(30)], "ZH-HANS")   # 30 strings of ~700 characters
     reqs = take()
-    check("long input goes in small groups", len(reqs) == 15 and all(r["chars"] <= tr.CHUNK_CHARS and r["n"] <= tr.CHUNK_TEXTS for r in reqs),
+    check("long input goes in small groups", len(reqs) == 8 and all(r["chars"] <= tr.CHUNK_CHARS and r["n"] <= tr.CHUNK_TEXTS for r in reqs),
           (len(reqs), sorted({r["n"] for r in reqs}), max(r["chars"] for r in reqs)))
     check("and nothing is lost on the way", tr.translate([f"Paragraph {k} " + "word " * 130 for k in range(30)], "ZH-HANS")[29].startswith("译Paragraph 29"))
     with LOCK:
@@ -167,7 +180,7 @@ def main():
     flag("max_live", 0)
     tr.translate([f"Alone {k} " + "word " * 130 for k in range(30)], "ZH-HANS")
     reqs = take()
-    check("one request at a time when the service allows that little (llm_workers = 1)", STATE["max_live"] == 1 and len(reqs) == 15, (STATE["max_live"], len(reqs)))
+    check("one request at a time when the service allows that little (llm_workers = 1)", STATE["max_live"] == 1 and len(reqs) == 8, (STATE["max_live"], len(reqs)))
     check("empty strings stay empty", tr.translate(["", "   "], "ZH-HANS") == ["", "   "])
 
     # ---- formula marks (the reader sends paragraphs with <x i="N"/> where a formula or citation was)
@@ -198,11 +211,29 @@ def main():
         flag("status", [500, 500])
         got = tr.translate(["Back off and retry."], "ZH-HANS")
         check("a service that fails twice and then answers", got == ["译Back off and retry."], got)
-        for status, word in ((401, "key"), (404, "模型名"), (429, "限流")):
-            flag("status", [status] * 4)
-            e = err_of(lambda s=status: tr.translate([f"Refused {s}."], "ZH-HANS"))
+        busy = (429, "1305", "该模型当前访问量过大，请您稍后再试")   # Zhipu's free model on a busy day
+        flag("status", [busy] * tr.BUSY_TRIES)
+        e = err_of(lambda: tr.translate(["Always busy."], "ZH-HANS"))
+        flag("status", [])
+        check("a model that stays crowded: said so, and said that no money is missing", e is not None and "用的人太多" in e and "不必付费" in e and "429" in e, e)
+        flag("status", [busy, busy, (500, "1300", "系统异常")])
+        got = tr.translate(["Busy twice, one hiccup, then an answer."], "ZH-HANS")
+        check("crowded twice, one hiccup, then an answer: asked again each time", got == ["译Busy twice, one hiccup, then an answer."], got)
+        for item, word in (((429, "1113", "您的账户已欠费，请充值后重试。"), "充值"),
+                           ((429, "", "You exceeded your current quota, please check your plan and billing details."), "付费"),
+                           ((403, "1211", "实名认证错误，请先完成实名认证"), "实名"),
+                           ((401, "1000", "Invalid API key"), "key"),
+                           ((404, "1201", "模型不存在"), "模型名")):
+            flag("status", [item] * tr.BUSY_TRIES)
+            e = err_of(lambda i=item: tr.translate([f"Refused {i[0]} {i[1]}."], "ZH-HANS"))
+            with LOCK:
+                left = len(STATE["status"])
             flag("status", [])
-            check(f"HTTP {status} is explained", e is not None and word in e and str(status) in e, e)
+            check(f"HTTP {item[0]} {item[1] or ''}: explained in so many words, and not asked again", e is not None and word in e and str(item[0]) in e and left == tr.BUSY_TRIES - 1, e)
+        flag("status", [(429, "", "Rate limit reached for requests")] * tr.BUSY_TRIES)
+        e = err_of(lambda: tr.translate(["Generic limit."], "ZH-HANS"))
+        flag("status", [])
+        check("a limit without a reason given: retried, then called a limit", e is not None and "限流" in e and "429" in e, e)
         cfg_set(llm_api_key="wrong-key")
         e = err_of(lambda: tr.translate(["Wrong key."], "ZH-HANS"))
         check("a wrong key is recognised", e is not None and "401" in e, e)

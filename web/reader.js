@@ -282,7 +282,7 @@
     p._busy = true; p.classList.add("busy");
     const keep = [], xml = toXml(source(p), keep);
     try {
-      const r = await api("/api/translate", { method: "POST", body: { texts: [xml], xml: true }, timeout: 45000 });
+      const r = await api("/api/translate", { method: "POST", body: { texts: [xml], xml: true }, timeout: 120000 });
       p.after(fromXml(r.texts[0], keep, langAttr(r.lang)));
     } catch (e) { trError(e); }
     finally { p._busy = false; p.classList.remove("busy"); }
@@ -296,7 +296,7 @@
       for (let i = 0; i < ps.length; i += 40) {
         const part = ps.slice(i, i + 40), keeps = part.map(() => []);
         const texts = part.map((p, k) => toXml(source(p), keeps[k]));
-        const r = await api("/api/translate", { method: "POST", body: { texts, xml: true }, timeout: 90000 });
+        const r = await api("/api/translate", { method: "POST", body: { texts, xml: true }, timeout: 360000 });   // forty paragraphs, a few groups, a slow free model
         part.forEach((p, k) => p.after(fromXml(r.texts[k], keeps[k], langAttr(r.lang))));
       }
     } catch (e) { trError(e); }

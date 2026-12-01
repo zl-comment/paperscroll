@@ -779,7 +779,7 @@
   const langAttr = (l) => LANG_ATTR[l] || (l || "zh").toLowerCase();
   async function getTranslation(c) {
     if (c._tr) return c._tr;
-    c._tr = await api("/api/translate", { method: "POST", body: { id: c.id }, timeout: 45000 });
+    c._tr = await api("/api/translate", { method: "POST", body: { id: c.id }, timeout: 120000 });   // a free model is slow and often "busy" at first
     return c._tr;
   }
   function trError(e) {
@@ -871,7 +871,7 @@
     selPop.innerHTML = `<div class="tp-src">${esc(text.length > 160 ? text.slice(0, 160) + "…" : text)}</div><div class="tp-out">翻译中…</div>`;
     selPop.classList.remove("hidden");
     try {
-      const r = await api("/api/translate", { method: "POST", body: { texts: [text] }, timeout: 45000 });
+      const r = await api("/api/translate", { method: "POST", body: { texts: [text] }, timeout: 120000 });
       $(".tp-out", selPop).textContent = r.texts[0];
       $(".tp-out", selPop).setAttribute("lang", langAttr(r.lang));
     } catch (e) { selPop.classList.add("hidden"); trError(e); }
@@ -1381,8 +1381,11 @@
     const body = { translate_lang: $("#s-tr-lang").value, translate_provider: $("#s-tr-provider button.on")?.dataset.v || "auto",
                    llm_base_url: $("#s-llm-url").value.trim(), llm_model: $("#s-llm-model").value.trim() };
     const p = ((trInfo && trInfo.providers) || []).find((x) => x.base_url === body.llm_base_url && x.model === body.llm_model);
-    body.llm_max_tokens = p ? p.max_tokens : ((trInfo && trInfo.llm && trInfo.llm.max_tokens) || 0);
-    body.llm_workers = p ? p.workers : ((trInfo && trInfo.llm && trInfo.llm.workers) || 0);
+    // what the service choice implies (output limit, requests at once, thinking off) is left to the server, which knows
+    // the service; only a service of the user's own keeps what was saved for it
+    body.llm_max_tokens = p ? 0 : ((trInfo && trInfo.llm && trInfo.llm.max_tokens) || 0);
+    body.llm_workers = p ? 0 : ((trInfo && trInfo.llm && trInfo.llm.workers) || 0);
+    body.llm_extra = p ? {} : ((trInfo && trInfo.llm && trInfo.llm.extra) || {});
     const lk = $("#s-llm-key").value.trim(); if (lk) body.llm_api_key = lk;
     const k = $("#s-deepl").value.trim(); if (k) body.deepl_api_key = k;
     try {
