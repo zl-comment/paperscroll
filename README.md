@@ -5,7 +5,7 @@
 <h1 align="center">PaperScroll</h1>
 
 <p align="center">
-  <b>Scroll arXiv like short videos — a private, self-hosted paper feed for your phone.</b><br>
+  <b>Scroll arXiv and top conferences like short videos — a private, self-hosted paper feed for your phone.</b><br>
   One paper per screen · the problem, method and result at a glance · recommendations that learn from you.
 </p>
 
@@ -45,9 +45,10 @@ can swipe through on the bus: every card shows the key figure and the three sent
 state the **problem**, the **method** and the **result**, so you can decide in a few seconds whether a paper
 deserves a closer read. Your likes, saves and skips quietly steer what comes next.
 
-Everything runs on a computer you own. There is no account, no cloud service and no LLM bill: papers come
-straight from arXiv, embeddings are computed locally on the CPU, and the phone talks to your computer over
-your Wi-Fi at home and over [Tailscale](https://tailscale.com) (a private network between your own devices) elsewhere.
+Everything runs on a computer you own. There is no account and no cloud service, and the recommendations need no
+LLM: papers come straight from arXiv and OpenReview, embeddings are computed locally on the CPU, and the phone
+talks to your computer over your Wi-Fi at home and over [Tailscale](https://tailscale.com) (a private network
+between your own devices) elsewhere.
 
 ## Features
 
@@ -68,9 +69,8 @@ your Wi-Fi at home and over [Tailscale](https://tailscale.com) (a private networ
 - *Full text* (读全文): the whole paper inside the app, set like the rest of it: sections with a table of contents,
   formulas (KaTeX), figures and tables, citations and footnotes that open in place; tap a paragraph to translate it.
   Built from arXiv's HTML version of the LaTeX source; papers without one open as PDF pages in the app.
-- On-demand translation through a chat model on any OpenAI-compatible API (Zhipu's `glm-4.7-flash` is free; DeepSeek,
-  Doubao and OpenAI are one choice away) or through DeepL (free key): a whole card, the close reading, or just the
-  selected text.
+- On-demand translation: tap 译 on a card for the whole abstract, tap a paragraph in the full text for that
+  paragraph, or select text to translate just that (see *Translation* below).
 - Paper and night themes, font size, and three densities: 精简 (method only, larger figure), 标准, 详读 (text
   complete, every author).
 - On a computer each paper is a two-column spread that fills the screen; phones and tablets in portrait get cards.
@@ -87,6 +87,29 @@ your Wi-Fi at home and over [Tailscale](https://tailscale.com) (a private networ
 - Four knobs: recency, topical strictness, quality (accepted / highly cited) and novelty; occasional
   *adjacent-field* cards keep you out of a bubble.
 - Every card says why it was picked ("top 1% match · mentions *diffusion policy*").
+
+**Conferences (OpenReview)**
+- Follow conferences in Settings (ICLR, NeurIPS and ICML 2024–2026 are preset; any other by its venue id). Needs an
+  OpenReview account: anonymous access is stopped by OpenReview's human-verification page.
+- *会议* in the feed's header lists them; pick one and swipe its accepted papers a screen at a time, ordered by
+  similarity to your topic, by the reviewers' mean score or newest. What you saw counts as seen; 重刷这一届 starts over.
+- Cards carry the conference stamp, the presentation (Oral / Spotlight / Poster), the reviewers' mean score and the
+  link to the OpenReview forum; the picture is the PDF's first page. A paper already in the library from arXiv is
+  never shown twice: its arXiv card only gains the conference and the reviews.
+- What can be pulled is what a conference publishes on OpenReview: ICLR, NeurIPS, ICML and CVPR do, several thousand
+  papers each (ICLR 2026 ≈ 5,350, NeurIPS 2026 ≈ 7,900, ICML 2026 ≈ 6,300, CVPR 2026 ≈ 5,000). AAAI and the like
+  publish nothing there; the status in Settings says so when you follow one.
+
+**Translation**
+- Any chat model with an OpenAI-compatible API, or DeepL. 智谱, DeepSeek, 豆包 and OpenAI are a choice in Settings;
+  switching is a choice and a key.
+- Recommended: Zhipu's `glm-4.7-flash` is free but crowded at busy hours (a sentence can take a dozen seconds; it is
+  retried for you). Zhipu's `glm-5.3-flash` (pay per use, a resource pack covers it) measured at about 5 s a card and
+  18 s for forty paragraphs of a section, about 445 tokens a card.
+- Formulas, citations and footnotes stay as they are in the translation; results are cached, a paper is translated
+  once.
+- Zhipu takes the platform's standard API key. A GLM Coding Plan key is limited to coding tools by its terms and
+  cannot be used here.
 
 **Keeping**
 - Library of liked / saved / noted / hidden papers with margin notes.
@@ -112,6 +135,7 @@ your Wi-Fi at home and over [Tailscale](https://tailscale.com) (a private networ
  ┌───────────── your computer ─────────────┐          ┌──── your phone ────┐
  │ arXiv API ──► ingest ──► SQLite + FTS5   │          │                    │
  │ arXiv HTML ─► key figure, affiliations   │  private │  PaperScroll APK   │
+ │ OpenReview ─► accepted papers, ratings   │          │                    │
  │ OpenAlex ───► citations, venue           │◄────────►│  (Capacitor shell) │
  │ fastembed ──► local embeddings (CPU)     │ network  │   or any browser   │
  │ FastAPI ────► /api/feed, /api/... + web/ │ Tailscale│                    │
@@ -148,7 +172,10 @@ syncs daily. Closing the window does not quit it; reopen it from the tray icon.
 
 ### 2. Phone: scan to pair
 
-On the computer: tray icon → *连接手机…* (or *Settings → 手机连接*) shows a QR code and a 6-digit code.
+On the computer: tray icon → *连接手机…* (or *Settings → 手机连接*) shows two QR codes and a 6-digit code.
+*同一 Wi-Fi* is for a home network; *Tailscale* is for campus and office Wi-Fi (which often keep devices apart, so
+the first code does not open there) and for being away — switch Tailscale on on the phone before scanning it. The
+Android app takes either: it picks whichever address answers.
 
 **Android**
 1. Scan the QR code with the camera or a browser.
@@ -193,18 +220,26 @@ Phones: [docs/android.md](docs/android.md), [docs/ios.md](docs/ios.md).
 </details>
 
 If huggingface.co is unreachable (e.g. mainland China), the model is downloaded from hf-mirror.com automatically.
+Translation through the Chinese services (智谱, DeepSeek, 豆包) needs no proxy.
 
 ## Configuration
 
 Most settings live in the app (*Settings*): research topic and keywords, the four ranking knobs, theme,
-font size, density, arXiv categories, retention window, API keys (shown by their last 4 characters once saved,
-with today's OpenAlex usage) and resetting the recommender. They are stored in `data/config.json` and the
+font size, density, arXiv categories, retention window, the OpenReview account and its conferences, the
+translation service, API keys (shown by their last 4 characters once saved, with today's OpenAlex usage) and
+resetting the recommender. They are stored in `data/config.json` and the
 database. See [docs/configuration.md](docs/configuration.md) for every option, including environment variables.
 
-Optional free API keys make enrichment faster:
+All of these are optional; without them you only miss the feature they stand for:
 - **OpenAlex** (citations, venues) — <https://openalex.org/settings/api>. Without a key PaperScroll uses
   the small anonymous daily budget and backfills over a few days.
 - **Semantic Scholar** (TL;DR summaries) — <https://www.semanticscholar.org/product/api>.
+- **OpenReview account** (conferences) — sign up at <https://openreview.net>, free. Anonymous access is stopped by
+  OpenReview's human-verification page, so the account is required.
+- **Translation** — a **standard** API key from Zhipu's open platform
+  (<https://bigmodel.cn/usercenter/proj-mgmt/apikeys>; `glm-4.7-flash` is free, `glm-5.3-flash` is pay per use and a
+  resource pack covers it), or DeepL (<https://www.deepl.com/pro-api>, 500,000 characters a month free). Without a
+  key there is no translation; everything else works.
 
 ## Privacy and security
 

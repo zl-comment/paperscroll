@@ -5,7 +5,7 @@
 <h1 align="center">PaperScroll</h1>
 
 <p align="center">
-  <b>像刷短视频一样刷 arXiv —— 部署在自己电脑上、在手机上读的私人论文流。</b><br>
+  <b>像刷短视频一样刷 arXiv 和顶会论文 —— 部署在自己电脑上、在手机上读的私人论文流。</b><br>
   一屏一篇 · 问题 / 方法 / 结果一眼看懂 · 越刷越懂你
 </p>
 
@@ -43,8 +43,8 @@ arXiv 每天上新几百篇，光看标题就要花很久。PaperScroll 把它�
 关键配图，以及从摘要里挑出的**问题、方法、结果**三句话，几秒钟就能判断值不值得细读。你的喜欢、收藏和跳过会
 悄悄调整之后推给你的内容。
 
-所有东西都跑在你自己的电脑上：不需要注册账号、不依赖云服务、也不用付大模型的钱。论文直接来自 arXiv，
-向量在本地 CPU 上计算；手机在同一个 Wi-Fi 下直接连电脑，在外面通过 [Tailscale](https://tailscale.com) 私有网络连。
+所有东西都跑在你自己的电脑上：不需要注册账号、不依赖云服务、推荐也不用付大模型的钱。论文直接来自 arXiv
+和 OpenReview，向量在本地 CPU 上计算；手机在同一个 Wi-Fi 下直接连电脑，在外面通过 [Tailscale](https://tailscale.com) 私有网络连。
 
 ## 功能
 
@@ -57,7 +57,7 @@ arXiv 每天上新几百篇，光看标题就要花很久。PaperScroll 把它�
 - 引用数和正式发表出处来自 [OpenAlex](https://openalex.org)（可选 Semantic Scholar）。
 - 摘要里的代码仓库、项目主页链接一键打开；从 arXiv 备注中读出页数和图数。
 - 「精读」：完整摘要按句子作用着色，附 PDF / HTML 全文 / arXiv 链接。
-- 按需翻译：任何提供 OpenAI 兼容接口的大模型都行（智谱的 glm-4.7-flash 免费），也可以用 DeepL。整篇、精读或只翻选中的文字。
+- 按需翻译：点卡片右上角「译」翻整篇，精读里点一段翻一段，长按选中只翻选中的文字（见下方「翻译」）。
 - 纸面 / 夜读主题，字号可调；信息量三档：精简（只看方法，图更大）、标准、详读（文字完整、作者全列）。
 - 电脑上是双栏版式（大图 + 文字，铺满整屏），手机和平板竖屏是单栏卡片。
 
@@ -76,6 +76,16 @@ arXiv 每天上新几百篇，光看标题就要花很久。PaperScroll 把它�
 - 信息流顶栏点「会议」，选一届，一屏一篇往下刷：按与你课题的相关度、评审均分或最新排序；看过的记为已读，刷完可以重刷。
 - 卡片带会议印章、录用档位（Oral / Spotlight / Poster）、评审均分和 OpenReview 链接；图是 PDF 首页。
   已经在 arXiv 里的论文不会出现两次，只给原来的 arXiv 卡片打上会议标签。
+- 能拉到的是在 OpenReview 上公开录用论文的会议：ICLR、NeurIPS、ICML、CVPR 都可以，一届几千篇
+  （ICLR 2026 约 5,350 篇，NeurIPS 2026 约 7,900 篇，ICML 2026 约 6,300 篇，CVPR 2026 约 5,000 篇）。
+  AAAI 这类不在 OpenReview 上公开论文的会议拉不到，关注后设置里的状态会说明原因。
+
+**翻译**
+- 任何提供 OpenAI 兼容接口的大模型都行，也可以用 DeepL。设置里预置了智谱、DeepSeek、豆包、OpenAI，换一家只需换一下选项和 key。
+- 推荐：智谱的 glm-4.7-flash 免费，但高峰期拥挤，一句可能要等十几秒，程序会自动重试。嫌慢可以用智谱的
+  glm-5.3-flash（按量计费，资源包可用）：实测一张卡片约 5 秒，精读全文一节 40 段约 18 秒，每张卡片约 445 token。
+- 公式、引用和脚注在译文里原样保留；结果会缓存，同一篇只翻一次。
+- 智谱要用开放平台的标准 API key。编码套餐（Coding Plan）的 key 只限编程工具使用，不能用在这里。
 
 **收藏与导出**
 - 书房：喜欢 / 收藏 / 笔记 / 不感兴趣分栏，支持写旁注。
@@ -88,6 +98,8 @@ arXiv 每天上新几百篇，光看标题就要花很久。PaperScroll 把它�
 - 手机：安卓 App（扫码配对）；iPhone / iPad 用 Safari「添加到主屏幕」，全屏使用，不需要 App Store。
   界面都从你的电脑加载，**界面更新不用重装 App**。
 - 同一个 Wi-Fi 直接用；在外面用 Tailscale，设置里有分步引导。只有配对过的设备能访问。
+- 设置页有两个配对二维码：「同一 Wi-Fi」和「Tailscale」。校园网、公司网络常禁止设备互访，扫第一个打不开时，
+  手机打开 Tailscale 后扫第二个（iPhone 在外面用的也是它）。
 - 约 5 万篇论文占用约 0.6 GB，空闲时几乎不占 CPU。
 
 <p align="center">
@@ -114,7 +126,9 @@ arXiv 每天上新几百篇，光看标题就要花很久。PaperScroll 把它�
 
 ### 2. 手机：扫码配对
 
-电脑上点托盘图标 →「连接手机…」（或「设置 → 手机连接」），会显示一个二维码和一个 6 位配对码。
+电脑上点托盘图标 →「连接手机…」（或「设置 → 手机连接」），会显示两个二维码和一个 6 位配对码：
+「同一 Wi-Fi」的给家里的网络用；「Tailscale」的给校园网、公司网络（它们常禁止设备互访，第一个扫了打不开）和人在外面时用，
+扫它之前先在手机上打开 Tailscale。安卓 App 扫哪个都行，它会自己挑能连通的地址。
 
 **安卓**
 1. 用手机相机或浏览器扫二维码。
@@ -157,16 +171,21 @@ uv run python run.py         # 启动服务，并打印带配对令牌的地址 
 安卓 App 和 iPhone 的细节见 [docs/android.md](docs/android.md)、[docs/ios.md](docs/ios.md)。
 </details>
 
-国内用户：arXiv 和 OpenAlex 通常可以直连；Hugging Face 连不上时，会自动改用 hf-mirror.com 镜像下载模型。
+国内用户：arXiv 和 OpenAlex 通常可以直连；Hugging Face 连不上时，会自动改用 hf-mirror.com 镜像下载模型；
+大模型翻译用国内服务商（智谱、DeepSeek、豆包）不需要代理。
 
 ## 配置
 
-大部分设置在「设置」页：研究课题和关键词、四个推荐旋钮、主题、字号、信息量、arXiv 类目、保留天数、API key（保存后显示末 4 位，OpenAlex 显示今日用量）、重置推荐系统。
+大部分设置在「设置」页：研究课题和关键词、四个推荐旋钮、主题、字号、信息量、arXiv 类目、保留天数、OpenReview 账号和关注的会议、
+翻译服务、API key（保存后只显示末 4 位，OpenAlex 还显示今日用量）、重置推荐系统。
 所有选项和环境变量见 [docs/configuration.md](docs/configuration.md)。
 
-两个可选的免费 key 能让补全更快：
+这些都是可选的，不填只是少一些功能：
 - **OpenAlex**（引用数、发表出处）：<https://openalex.org/settings/api>。不填也能用，只是用共享的匿名额度，几天内补完。
 - **Semantic Scholar**（TL;DR 一句话总结）：<https://www.semanticscholar.org/product/api>。
+- **OpenReview 账号**（会议论文）：在 <https://openreview.net> 注册，免费。匿名访问会被 OpenReview 的人机验证拦下，所以必须登录。
+- **翻译**：智谱开放平台的**标准 API key** <https://bigmodel.cn/usercenter/proj-mgmt/apikeys>（glm-4.7-flash 免费；glm-5.3-flash 按量计费，资源包可用），
+  或 DeepL <https://www.deepl.com/pro-api>（每月 50 万字符免费）。不填就不能翻译，其他功能照常。
 
 ## 隐私与安全
 
