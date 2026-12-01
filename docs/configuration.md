@@ -13,6 +13,10 @@
 | 阅读 (Reading) | theme | follow system · paper · night |
 | | density | minimal (method only) · standard · full |
 | | font size | 14–21 px; the card re-flows to fit |
+| 翻译 (Translation) | 译成 | the language cards, the close reading and selected text are translated into |
+| | 用哪个 | 自动 · 大模型 · DeepL (自动 = the chat model when its key is set, else DeepL) |
+| | 服务商 · 接口地址 · 模型 · API key | any chat model with an OpenAI-compatible API. 智谱 (`glm-4.7-flash`, free), DeepSeek, 豆包 and OpenAI are a choice; anything else by address and model ([get a Zhipu key](https://bigmodel.cn/usercenter/proj-mgmt/apikeys), the standard API kind, not a Coding Plan key) |
+| | DeepL API key | optional, the alternative to the chat model ([get one](https://www.deepl.com/pro-api)) |
 | 论文库 (Library) | arXiv categories | any arXiv category code, e.g. `cs.RO`, `eess.SY`, `q-bio.NC`; new ones are backfilled |
 | | retention window | 30 / 60 / 90 / 180 / 365 days; older papers are pruned unless liked, saved or noted (conference papers never age out) |
 | | OpenAlex API key | faster citation/venue enrichment ([get one](https://openalex.org/settings/api)) |
@@ -51,6 +55,10 @@ Created on first start. Edit it while the server is stopped, or use the app for 
 | `access_token` | random | what pairing hands out; every request needs it ([Security](server.md#security)). Delete it (server stopped) or use *取消所有设备的配对* to unpair every device |
 | `auto_tailscale` | `false` (`true` in the desktop app) | run `tailscale serve --bg --tcp=8766 tcp://127.0.0.1:<port>` on start when Tailscale is signed in and 8766 is free |
 | `openalex_api_key` | empty | without a key: ≤400 requests/day on the shared anonymous budget (≈20k papers/day) |
+| `deepl_api_key` | empty | DeepL, used for translation when it is the only key (or chosen) |
+| `translate_provider` | `auto` | `auto`, `llm` or `deepl`: which of the two translates |
+| `llm_base_url`, `llm_api_key`, `llm_model` | empty | a chat model on an OpenAI-compatible API, for translation (e.g. `https://open.bigmodel.cn/api/paas/v4` and `glm-4.7-flash`) |
+| `llm_max_tokens` | `0` | output limit sent to the chat model; `0` = the service's own default |
 | `s2_api_key` | empty | without a key Semantic Scholar is usually rate-limited and simply skipped |
 | `openreview_email`, `openreview_password` | empty | the OpenReview account the conferences are read with (Settings → OpenReview 会议) |
 | `openreview_all` | `false` | also store the public rejected / withdrawn submissions, not only the accepted papers |

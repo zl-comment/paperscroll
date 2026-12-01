@@ -68,7 +68,9 @@ your Wi-Fi at home and over [Tailscale](https://tailscale.com) (a private networ
 - *Full text* (读全文): the whole paper inside the app, set like the rest of it: sections with a table of contents,
   formulas (KaTeX), figures and tables, citations and footnotes that open in place; tap a paragraph to translate it.
   Built from arXiv's HTML version of the LaTeX source; papers without one open as PDF pages in the app.
-- On-demand translation with DeepL (free key): a whole card, the close reading, or just the selected text.
+- On-demand translation through a chat model on any OpenAI-compatible API (Zhipu's `glm-4.7-flash` is free; DeepSeek,
+  Doubao and OpenAI are one choice away) or through DeepL (free key): a whole card, the close reading, or just the
+  selected text.
 - Paper and night themes, font size, and three densities: 精简 (method only, larger figure), 标准, 详读 (text
   complete, every author).
 - On a computer each paper is a two-column spread that fills the screen; phones and tablets in portrait get cards.
@@ -208,9 +210,9 @@ Optional free API keys make enrichment faster:
 
 - Your topic, interactions and notes never leave your computer. Outgoing requests go only to arXiv,
   OpenAlex, Semantic Scholar (if a key is set), bioRxiv / medRxiv, Europe PMC, OpenReview (while conferences are
-  followed: the account's login and the conferences' ids) and, for what you ask to translate, DeepL; apart from that
-  login and that text they contain paper identifiers only. The OpenReview email and password are kept in
-  `data/config.json` on this computer.
+  followed: the account's login and the conferences' ids) and, for what you ask to translate, DeepL or the chat
+  model's service; apart from that login and that text they contain paper identifiers only. The OpenReview email and
+  password are kept in `data/config.json` on this computer.
 - Only devices **paired** with the computer can use it (QR code, or a 6-digit code valid for 10 minutes and
   5 attempts). The server listens on the local network so phones on the same Wi-Fi can connect; never forward the
   port to the internet — use Tailscale away from home. See [docs/server.md](docs/server.md#security).

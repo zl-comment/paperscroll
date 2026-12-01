@@ -22,6 +22,12 @@ PaperScroll is actively maintained; this file lists user-visible changes. Dates 
   Scan it with Tailscale switched on on the phone. Also: the *Tailscale HTTPS* address is now listed only when
   `https://<name>` really answers (it used to appear whenever port 443 accepted a connection, which Tailscale does
   with nothing behind it).
+- Translation no longer needs DeepL: a chat model on any OpenAI-compatible API translates instead (设置 → 翻译: pick
+  智谱, DeepSeek, 豆包 or OpenAI, or type an address and a model). Zhipu's `glm-4.7-flash` is free and is the
+  recommended choice; it takes the platform's standard API key, not a GLM Coding Plan key. Sentences go to the model
+  in small groups as a JSON array and come back the same way; a formula mark the model loses is asked for again, and
+  the original is kept (uncached) if it is lost again. DeepL still works and is used when it is the only key or is
+  chosen. Requests to an address on this computer bypass the system proxy, so a local model (Ollama & co.) works.
 
 ## 0.5.1 — 2026-11-30
 

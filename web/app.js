@@ -1345,18 +1345,47 @@
     try { await api("/api/connect/reset", { method: "POST" }); toast("已重置，请重新扫码"); renderConnect(await api("/api/connect")); }
     catch (e) { toast("重置失败：" + e.message); }
   });
+  // translation: a chat model on an OpenAI-compatible API (Zhipu's glm-4.7-flash is free) or DeepL; the server picks
+  // the one that is set up unless one is chosen here
+  let trInfo = null;
   function renderTranslate(t) {
+    trInfo = t;
     $("#s-tr-lang").innerHTML = Object.entries(t.langs).map(([k, v]) => `<option value="${esc(k)}" ${k === t.lang ? "selected" : ""}>${esc(v)}</option>`).join("");
-    const u = t.usage;
-    $("#s-tr-usage").textContent = !t.has_key ? "未设置 DeepL key：翻译不可用"
-      : u && u.limit ? `DeepL 本月已用 ${u.used.toLocaleString()} / ${u.limit.toLocaleString()} 字符（每篇约 1,500）`
-      : "DeepL key 已设置";
+    $$("#s-tr-provider button").forEach((b) => b.classList.toggle("on", b.dataset.v === (t.want || "auto")));
+    const llm = t.llm || {}, providers = t.providers || [];
+    const same = (x) => x.base_url === llm.base_url && x.model === llm.model;
+    const match = providers.find(same);
+    $("#s-llm-preset").innerHTML = `<option value="">自定义</option>` + providers.map((x) => `<option value="${esc(x.id)}" ${x === match ? "selected" : ""}>${esc(x.name)}</option>`).join("");
+    $("#s-llm-url").value = llm.base_url || "";
+    $("#s-llm-model").value = llm.model || "";
+    const doc = $("#s-llm-doc"); doc.href = (match || providers[0] || {}).doc; doc.classList.toggle("hidden", !doc.href);
+    const set = !!(llm.key && llm.model);
+    $("#k-llm").innerHTML = set ? `<b>已保存</b> <code>${esc(llm.key)}</code> · 模型 <code>${esc(llm.model)}</code> · 要换就填新的再保存` : "<span>还没有填大模型的 key</span>";
+    $("#k-llm").classList.toggle("on", set);
+    const u = t.usage, host = (llm.base_url || "").replace(/^https?:\/\//, "").replace(/\/$/, "");
+    $("#s-tr-usage").textContent = !t.provider ? "还没有可用的翻译服务：填一个大模型的 key（推荐）或 DeepL 的 key，然后点「保存」"
+      : t.provider === "llm" ? `现在用大模型翻译：${llm.model}（${host}）。只在你点「译」时翻译，结果会缓存，同一篇只翻一次。`
+      : u && u.limit ? `现在用 DeepL 翻译。本月已用 ${u.used.toLocaleString()} / ${u.limit.toLocaleString()} 字符（每篇约 1,500）`
+      : "现在用 DeepL 翻译";
   }
+  $("#s-tr-provider").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    $$("#s-tr-provider button").forEach((x) => x.classList.toggle("on", x === b));
+  });
+  $("#s-llm-preset").addEventListener("change", (e) => {   // a known service fills in its address and model
+    const p = ((trInfo && trInfo.providers) || []).find((x) => x.id === e.target.value);
+    if (!p) return;
+    $("#s-llm-url").value = p.base_url; $("#s-llm-model").value = p.model;
+  });
   $("#s-tr-save").addEventListener("click", async () => {
-    const body = { translate_lang: $("#s-tr-lang").value };
+    const body = { translate_lang: $("#s-tr-lang").value, translate_provider: $("#s-tr-provider button.on")?.dataset.v || "auto",
+                   llm_base_url: $("#s-llm-url").value.trim(), llm_model: $("#s-llm-model").value.trim() };
+    const p = ((trInfo && trInfo.providers) || []).find((x) => x.base_url === body.llm_base_url && x.model === body.llm_model);
+    body.llm_max_tokens = p ? p.max_tokens : ((trInfo && trInfo.llm && trInfo.llm.max_tokens) || 0);
+    const lk = $("#s-llm-key").value.trim(); if (lk) body.llm_api_key = lk;
     const k = $("#s-deepl").value.trim(); if (k) body.deepl_api_key = k;
     try {
-      await api("/api/config", { method: "PUT", body }); $("#s-deepl").value = "";
+      await api("/api/config", { method: "PUT", body }); $("#s-deepl").value = ""; $("#s-llm-key").value = "";
       state.cards.forEach((c) => { c._tr = null; });
       toast("已保存"); renderTranslate(await api("/api/translate/info")); renderKeys(await api("/api/status"));
     } catch (e) { toast("保存失败：" + e.message); }

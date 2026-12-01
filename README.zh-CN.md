@@ -57,7 +57,7 @@ arXiv 每天上新几百篇，光看标题就要花很久。PaperScroll 把它�
 - 引用数和正式发表出处来自 [OpenAlex](https://openalex.org)（可选 Semantic Scholar）。
 - 摘要里的代码仓库、项目主页链接一键打开；从 arXiv 备注中读出页数和图数。
 - 「精读」：完整摘要按句子作用着色，附 PDF / HTML 全文 / arXiv 链接。
-- 按需翻译（DeepL，免费 key 即可）：整篇、精读或只翻选中的文字。
+- 按需翻译：任何提供 OpenAI 兼容接口的大模型都行（智谱的 glm-4.7-flash 免费），也可以用 DeepL。整篇、精读或只翻选中的文字。
 - 纸面 / 夜读主题，字号可调；信息量三档：精简（只看方法，图更大）、标准、详读（文字完整、作者全列）。
 - 电脑上是双栏版式（大图 + 文字，铺满整屏），手机和平板竖屏是单栏卡片。
 
@@ -171,7 +171,8 @@ uv run python run.py         # 启动服务，并打印带配对令牌的地址 
 ## 隐私与安全
 
 - 你的课题、阅读记录和笔记只存在你自己的电脑上。对外请求只发往 arXiv、OpenAlex、Semantic Scholar（填了 key 时）、
-  bioRxiv / medRxiv、Europe PMC、OpenReview（关注了会议时：账号登录和会议 ID）以及 DeepL（只发你要翻译的文字）；
+  bioRxiv / medRxiv、Europe PMC、OpenReview（关注了会议时：账号登录和会议 ID）以及翻译服务的服务商
+  （DeepL，或你所填大模型的接口；只发你要翻译的文字）；
   除此之外内容只有论文编号。OpenReview 的邮箱和密码保存在这台电脑的 `data/config.json` 里。
 - 只有和电脑**配对过**的设备才能访问（扫码或 6 位配对码，配对码 10 分钟有效、最多试 5 次）。服务监听局域网，
   方便同一 Wi-Fi 的手机连接；不要把端口直接暴露到公网，在外面请用 Tailscale。详见 [docs/server.md](docs/server.md#security)。

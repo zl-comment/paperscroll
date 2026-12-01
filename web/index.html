@@ -141,7 +141,17 @@
         <h2>翻译</h2>
         <label>只在你需要时翻译：点卡片右上角「译」翻译这一篇，或长按选中一段文字只翻译选中的部分。</label>
         <div class="row"><span>译成</span><select id="s-tr-lang"></select></div>
-        <label for="s-deepl">DeepL API key（免费版即可，留空不修改）</label>
+        <div class="row"><span>用哪个</span><div class="seg" id="s-tr-provider"><button data-v="auto">自动</button><button data-v="llm">大模型</button><button data-v="deepl">DeepL</button></div></div>
+        <label>大模型：任何提供 OpenAI 兼容接口的服务都可以。推荐智谱的 glm-4.7-flash，免费：在智谱开放平台注册，到「API Keys」新建一个。要用标准 API 的 key，编码套餐的 key 不行。</label>
+        <div class="row"><span>服务商</span><select id="s-llm-preset"></select><a id="s-llm-doc" class="hint" target="_blank" rel="noopener">申请 key ↗</a></div>
+        <label for="s-llm-url">接口地址</label>
+        <input id="s-llm-url" placeholder="https://open.bigmodel.cn/api/paas/v4" autocomplete="off" spellcheck="false">
+        <label for="s-llm-model">模型</label>
+        <input id="s-llm-model" placeholder="glm-4.7-flash" autocomplete="off" spellcheck="false">
+        <label for="s-llm-key">API key（留空不修改）</label>
+        <input id="s-llm-key" type="password" autocomplete="new-password" placeholder="在服务商的控制台创建">
+        <div class="key-state" id="k-llm"></div>
+        <label for="s-deepl">DeepL API key（可选，免费版即可，留空不修改）</label>
         <input id="s-deepl" type="password" placeholder="deepl.com/your-account/keys">
         <div class="key-state" id="k-deepl"></div>
         <div id="s-tr-usage" class="status-box">…</div>

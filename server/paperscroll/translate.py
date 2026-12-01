@@ -1,12 +1,16 @@
-"""Translation of titles and abstract sentences through the DeepL API (free or Pro key in data/config.json).
+"""Translation of titles and abstract sentences, on demand: through a chat model on any OpenAI-compatible API
+(Zhipu's GLM-4.7-Flash is free) or through DeepL. Keys in data/config.json.
 
 Only text the reader asks for is sent, sentence by sentence so the close-reading colours still line up, and every
 result is cached in the database: a paper is translated into a language at most once."""
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
@@ -22,9 +26,51 @@ LANGS = {
     "AR": "العربية", "ID": "Bahasa Indonesia",
 }
 DEFAULT_LANG = "ZH-HANS"
+# the same codes as a chat model is told them
+LANG_NAMES = {
+    "ZH-HANS": "Simplified Chinese", "ZH-HANT": "Traditional Chinese", "JA": "Japanese", "KO": "Korean",
+    "EN-US": "English", "DE": "German", "FR": "French", "ES": "Spanish", "IT": "Italian",
+    "PT-BR": "Brazilian Portuguese", "RU": "Russian", "UK": "Ukrainian", "PL": "Polish", "NL": "Dutch",
+    "TR": "Turkish", "AR": "Arabic", "ID": "Indonesian",
+}
+SOURCE_NAMES = {"EN": "English"}
+
+# services with an OpenAI-compatible chat API, offered as a choice in Settings (max_tokens 0 = the service's default)
+PROVIDERS = [
+    {"id": "zhipu", "name": "智谱 GLM（glm-4.7-flash 免费）", "base_url": "https://open.bigmodel.cn/api/paas/v4",
+     "model": "glm-4.7-flash", "max_tokens": 4096, "doc": "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"},
+    {"id": "deepseek", "name": "DeepSeek", "base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash",
+     "max_tokens": 4096, "doc": "https://platform.deepseek.com/api_keys"},
+    {"id": "doubao", "name": "火山引擎 豆包", "base_url": "https://ark.cn-beijing.volces.com/api/v3", "model": "doubao-seed-2.0-mini",
+     "max_tokens": 4096, "doc": "https://console.volcengine.com/ark"},
+    {"id": "openai", "name": "OpenAI", "base_url": "https://api.openai.com/v1", "model": "gpt-5-nano",
+     "max_tokens": 0, "doc": "https://platform.openai.com/api-keys"},
+]
+
+CHUNK_CHARS = 1500   # strings go to the chat model in small groups: short answers stay faithful and within any output limit
+CHUNK_TEXTS = 8
+WORKERS = 4          # groups in parallel: a section of the reader is some forty paragraphs
+
 
 class TranslateError(Exception):
-    pass
+    """The reader can fix it (no key, wrong model) or should know it (rate-limited)."""
+
+
+class _Bad(Exception):
+    """The chat model answered something that is not a usable translation: try the strings one by one."""
+
+
+def provider() -> str | None:
+    """Which service translates now: "llm" (a chat model), "deepl", or None when nothing is set up."""
+    cfg = config.load()
+    llm = bool((cfg.get("llm_api_key") or "").strip() and (cfg.get("llm_model") or "").strip())
+    deepl = bool((cfg.get("deepl_api_key") or "").strip())
+    want = cfg.get("translate_provider") or "auto"
+    if want == "llm":
+        return "llm" if llm else None
+    if want == "deepl":
+        return "deepl" if deepl else None
+    return "llm" if llm else "deepl" if deepl else None
 
 
 def _endpoint(key: str) -> str:
@@ -38,13 +84,23 @@ def _key() -> str:
     return k
 
 
+def _llm() -> tuple[str, str, str]:
+    """(base URL, model, key) of the chat model."""
+    cfg = config.load()
+    key = (cfg.get("llm_api_key") or "").strip()
+    model, base = (cfg.get("llm_model") or "").strip(), (cfg.get("llm_base_url") or "").strip()
+    if not (key and model and base):
+        raise TranslateError("大模型翻译还没有填完整：接口地址、模型和 key 都要有")
+    return base.rstrip("/"), model, key
+
+
 def _h(lang: str, text: str, xml: bool = False) -> str:
     return hashlib.sha1(f"{lang}\0{'xml' + chr(0) if xml else ''}{text}".encode("utf-8")).hexdigest()
 
 
 def translate(texts: list[str], lang: str, source: str | None = "EN", xml: bool = False) -> list[str]:
-    """Translate a list of strings (English by default; source=None lets DeepL detect it, for selected text).
-    xml: the strings are XML fragments whose <x .../> elements (formulas, citations) DeepL must keep untouched.
+    """Translate a list of strings (English by default; source=None lets the service detect it, for selected text).
+    xml: the strings are XML fragments whose <x .../> elements (formulas, citations) must come back untouched.
     Cached strings are not sent again."""
     if lang not in LANGS:
         raise TranslateError(f"unsupported language {lang}")
@@ -61,19 +117,174 @@ def translate(texts: list[str], lang: str, source: str | None = "EN", xml: bool 
         else:
             todo.append(i)
     con.close()
-    if todo:
+    if not todo:
+        return [x if x is not None else "" for x in out]
+
+    def store(i: int, tr: str) -> None:
+        out[i] = tr
+        with db.writer() as w:
+            w.execute("INSERT OR REPLACE INTO translations(h, lang, text, ts) VALUES(?,?,?,?)",
+                      (_h(lang, texts[i], xml), lang, tr, time.time()))
+
+    which = provider()
+    if which == "llm":
+        base, model, key = _llm()
+        items = [(i, texts[i]) for i in todo]
+
+        def run(chunk):   # in a worker thread: translate a group; what the model got wrong is tried alone
+            try:
+                try:
+                    trs = _chat(base, model, key, [t for _, t in chunk], lang, source, xml)
+                    if len(trs) != len(chunk):
+                        raise _Bad("count")
+                except _Bad:
+                    return [(i, _alone(base, model, key, t, lang, source, xml)) for i, t in chunk]
+                res = []
+                for (i, src), tr in zip(chunk, trs):
+                    if xml and not _same_marks(src, tr):   # a formula mark lost or moved: once more, alone
+                        tr = _alone(base, model, key, src, lang, source, xml)
+                    res.append((i, tr))
+                return res
+            except TranslateError as ex:
+                return ex
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+            for res in pool.map(run, _chunks(items)):
+                if isinstance(res, TranslateError):
+                    raise res
+                for i, tr in res:
+                    if tr is None:
+                        log.info("translation kept the original of a string the model could not handle")
+                        out[i] = texts[i]   # not cached: the reader sees the original, and it is tried again next time
+                    else:
+                        store(i, tr)
+    elif which == "deepl":
         key = _key()
         with httpx.Client(timeout=30) as client:
             for s in range(0, len(todo), 50):   # DeepL accepts up to 50 texts per request
                 chunk = todo[s:s + 50]
                 res = _post(client, key, [texts[i] for i in chunk], lang, source, xml)
-                with db.writer() as w:
-                    for i, tr in zip(chunk, res):
-                        out[i] = tr
-                        w.execute("INSERT OR REPLACE INTO translations(h, lang, text, ts) VALUES(?,?,?,?)",
-                                  (_h(lang, texts[i], xml), lang, tr, time.time()))
+                for i, tr in zip(chunk, res):
+                    store(i, tr)
+    else:
+        raise TranslateError("还没有设置翻译服务：设置 → 翻译，填一个大模型的 key（智谱 glm-4.7-flash 免费）或 DeepL 的 key")
     return [x if x is not None else "" for x in out]
 
+
+def _chunks(items: list) -> list[list]:
+    out, cur, size = [], [], 0
+    for i, t in items:
+        if cur and (size + len(t) > CHUNK_CHARS or len(cur) >= CHUNK_TEXTS):
+            out.append(cur)
+            cur, size = [], 0
+        cur.append((i, t))
+        size += len(t)
+    if cur:
+        out.append(cur)
+    return out
+
+
+# ------------------------------------------------------------------ the chat model
+
+def _prompt(lang: str, source: str | None, xml: bool) -> str:
+    src = f"from {SOURCE_NAMES.get(source or '', source)} " if source else ""
+    p = (f"You translate computer-science research papers. Translate every string of the JSON array the user sends {src}into "
+         f"{LANG_NAMES[lang]}. Keep the order and the number of strings. Translate completely and faithfully: keep technical "
+         "terms accurate and consistent, keep numbers, units, names of methods and models, LaTeX, code, DOIs and URLs exactly "
+         "as they are, and add no notes. Reply with the JSON array of the translated strings and nothing else.")
+    if xml:
+        p += (" Each string is a fragment in a simple markup: <x i=\"N\"/> stands for a formula, a citation, a footnote or code, "
+              "and must be copied exactly, with the same N, in the corresponding place of the sentence; <em> and <b> mark "
+              "emphasis and stay around the matching words; &amp; &lt; &gt; are escaped characters and stay escaped.")
+    return p
+
+
+_X = re.compile(r"<x\s+i\s*=\s*\"?(\d+)\"?\s*/?\s*(?:>\s*</x\s*>|>)")   # what a model may make of <x i="N"/>
+_XS = re.compile(r"<x\s+i=\"(\d+)\"\s*/?>")
+
+
+def _marks(s: str) -> list[str]:
+    return sorted(_XS.findall(s))
+
+
+def _same_marks(src: str, tr: str) -> bool:
+    return _marks(_X.sub(lambda m: f'<x i="{m.group(1)}"/>', tr)) == _marks(src)
+
+
+def _parse_array(content) -> list[str]:
+    """The JSON array the model was asked for, also when it came inside a code fence or with a sentence around it."""
+    s = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", str(content or "").strip())
+    a, b = s.find("["), s.rfind("]")
+    if a < 0 or b <= a:
+        raise _Bad("no array")
+    try:
+        arr = json.loads(s[a:b + 1])
+    except ValueError:
+        raise _Bad("not JSON")
+    if not isinstance(arr, list) or not all(isinstance(x, str) for x in arr):
+        raise _Bad("not strings")
+    return arr
+
+
+def _http_error(r: httpx.Response) -> str:
+    try:
+        msg = str(r.json().get("error", {}).get("message") or r.json().get("message") or "")
+    except Exception:
+        msg = r.text[:80]
+    base = {401: "大模型接口不认这个 key（401）", 403: "这个 key 没有权限，或额度用完了（403）",
+            404: "接口地址或模型名不对（404）", 429: "大模型接口限流，或额度用完了（429）"}.get(r.status_code, f"大模型接口 HTTP {r.status_code}")
+    return base + (f"：{msg[:80]}" if msg else "")
+
+
+def _trust_env(base: str) -> bool:
+    """Whether to go through the system's proxy (httpx reads it): yes for a service on the internet, never for an
+    address on this computer, where a local model such as Ollama runs and proxies refuse to forward."""
+    import ipaddress
+    from urllib.parse import urlparse
+    host = (urlparse(base).hostname or "").lower()
+    try:
+        return not ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host not in ("localhost",) and not host.endswith((".local", ".lan", ".home", ".internal"))
+
+
+def _chat(base: str, model: str, key: str, texts: list[str], lang: str, source: str | None, xml: bool) -> list[str]:
+    """The strings translated by the chat model, as a list of the same length."""
+    body = {"model": model, "messages": [{"role": "system", "content": _prompt(lang, source, xml)},
+                                         {"role": "user", "content": json.dumps(texts, ensure_ascii=False)}]}
+    mt = int(config.load().get("llm_max_tokens") or 0)
+    if mt > 0:
+        body["max_tokens"] = mt
+    for attempt in range(4):
+        try:
+            with httpx.Client(timeout=90, trust_env=_trust_env(base)) as client:
+                r = client.post(base + "/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"})
+        except Exception as ex:
+            raise TranslateError(f"连不上大模型接口（{type(ex).__name__}）") from ex
+        if r.status_code == 200:
+            try:
+                content = r.json()["choices"][0]["message"]["content"]
+            except Exception:
+                raise TranslateError("大模型接口的返回不是 OpenAI 兼容的格式（缺少 choices[0].message.content）")
+            trs = _parse_array(content)
+            return [_X.sub(lambda m: f'<x i="{m.group(1)}"/>', t) for t in trs] if xml else trs
+        if r.status_code in (429, 500, 502, 503, 504) and attempt < 3:
+            time.sleep(1.5 * 2 ** attempt)
+            continue
+        raise TranslateError(_http_error(r))
+    raise TranslateError("大模型接口暂时不可用")
+
+
+def _alone(base: str, model: str, key: str, src: str, lang: str, source: str | None, xml: bool) -> str | None:
+    """One string on its own; None when the model still fails or loses a formula mark (the original is kept then)."""
+    try:
+        tr = _chat(base, model, key, [src], lang, source, xml)[0]
+    except (_Bad, TranslateError, IndexError) as ex:
+        log.info("translation of one string failed: %r", ex)
+        return None
+    return tr if not xml or _same_marks(src, tr) else None
+
+
+# ------------------------------------------------------------------ DeepL
 
 def _post(client: httpx.Client, key: str, texts: list[str], lang: str, source: str | None, xml: bool = False) -> list[str]:
     body = {"text": texts, "target_lang": lang, "preserve_formatting": True}
@@ -95,6 +306,9 @@ def _post(client: httpx.Client, key: str, texts: list[str], lang: str, source: s
 
 
 def usage() -> dict | None:
+    """DeepL's monthly use; nothing to ask a chat model's service."""
+    if provider() == "llm":
+        return None
     k = (config.load().get("deepl_api_key") or "").strip()
     if not k:
         return None

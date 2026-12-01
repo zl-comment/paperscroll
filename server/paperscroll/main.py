@@ -204,7 +204,7 @@ def status():
             "sync_times": cfg["sync_times"], "has_s2_key": bool(cfg.get("s2_api_key")),
             "has_openalex_key": bool(cfg.get("openalex_api_key")), "has_deepl_key": bool(cfg.get("deepl_api_key")),
             # only the last 4 characters, so you can see which key is saved (every request here is from a paired device)
-            "keys": {k: _tail(cfg.get(f"{k}_api_key")) for k in ("openalex", "s2", "deepl")},
+            "keys": {k: _tail(cfg.get(f"{k}_api_key")) for k in ("openalex", "s2", "deepl", "llm")},
             "openalex_usage": _oa_usage(),
             "translate_lang": cfg.get("translate_lang", "ZH-HANS"), "oa_enriched": oa, "web_version": web_version(),
             "openreview": _openreview_status(cfg, openreview)}
@@ -238,6 +238,11 @@ class ConfigIn(BaseModel):
     openreview_password: str | None = None     # only when typed: the field is left blank to keep the saved one
     openreview_all: bool | None = None         # also the public rejected / withdrawn submissions
     openreview_venues: dict | None = None      # conferences added by venue id: code -> {"id", "name"?}
+    translate_provider: str | None = None      # auto | llm | deepl
+    llm_base_url: str | None = None            # a chat model on an OpenAI-compatible API, for translation
+    llm_api_key: str | None = None             # only when typed: the field is left blank to keep the saved one
+    llm_model: str | None = None
+    llm_max_tokens: int | None = None          # 0 = the service's default limit
 
 
 CAT_RE = re.compile(r"^[a-z\-]+(\.[A-Za-z0-9\-]+)?$")   # arXiv codes, biorxiv.neuroscience, journal.S137773608, openreview.iclr-2026
@@ -305,6 +310,18 @@ def put_config(c: ConfigIn):
         if c.translate_lang not in LANGS:
             raise HTTPException(400, "unsupported language")
         cfg["translate_lang"] = c.translate_lang
+    if c.translate_provider is not None:
+        if c.translate_provider not in ("auto", "llm", "deepl"):
+            raise HTTPException(400, "unknown translation service")
+        cfg["translate_provider"] = c.translate_provider
+    for k in ("llm_base_url", "llm_model"):
+        v = getattr(c, k)
+        if v is not None:
+            cfg[k] = v.strip()
+    if c.llm_api_key:
+        cfg["llm_api_key"] = c.llm_api_key.strip()
+    if c.llm_max_tokens is not None:
+        cfg["llm_max_tokens"] = max(0, min(65536, c.llm_max_tokens))
     config.save(cfg)
     jobs.trigger()
     return status()
@@ -461,10 +478,17 @@ def translate_(t: TranslateIn):
 
 @app.get("/api/translate/info")
 def translate_info():
+    """What the 翻译 section shows: the languages, the service in use, the chat model's address and model, the services
+    offered as a choice."""
     from . import translate as tr
     cfg = config.load()
+    which = tr.provider()
     return {"langs": tr.LANGS, "lang": cfg.get("translate_lang", tr.DEFAULT_LANG),
-            "has_key": bool(cfg.get("deepl_api_key")), "usage": tr.usage()}
+            "provider": which, "want": cfg.get("translate_provider") or "auto",
+            "has_key": bool(cfg.get("deepl_api_key")), "usage": tr.usage(),
+            "llm": {"base_url": cfg.get("llm_base_url") or "", "model": cfg.get("llm_model") or "",
+                    "key": _tail(cfg.get("llm_api_key")), "max_tokens": int(cfg.get("llm_max_tokens") or 0)},
+            "providers": tr.PROVIDERS}
 
 
 @app.get("/api/connect")

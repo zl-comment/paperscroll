@@ -18,7 +18,7 @@ the JSON API and the web interface. It runs on Windows 10/11, Linux and macOS.
 | Python | 3.11 or 3.12 | installed and managed by [uv](https://docs.astral.sh/uv/getting-started/installation/) |
 | RAM | 1 GB free | ~50 MB resident when idle; the embedding model is loaded on demand |
 | Disk | ~1 GB | model 240 MB, database ~260 MB for 50k papers, figure cache, virtualenv ~150 MB |
-| Network | outbound HTTPS | `export.arxiv.org`, `arxiv.org`, `api.openalex.org`, optionally `api.semanticscholar.org`, `api2.openreview.net` while conferences are followed, and Hugging Face once for the model |
+| Network | outbound HTTPS | `export.arxiv.org`, `arxiv.org`, `api.openalex.org`, optionally `api.semanticscholar.org`, `api2.openreview.net` while conferences are followed, the chat model's service when you translate (`open.bigmodel.cn` for Zhipu) or `api.deepl.com`, and Hugging Face once for the model |
 | Uptime | the machine should stay on | sync runs at 12:35 and 23:30 local time and catches up on start if it missed one |
 
 No GPU is needed.
