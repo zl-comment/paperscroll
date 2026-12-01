@@ -60,7 +60,7 @@ Created on first start. Edit it while the server is stopped, or use the app for 
 | `llm_base_url`, `llm_api_key`, `llm_model` | empty | a chat model on an OpenAI-compatible API, for translation (e.g. `https://open.bigmodel.cn/api/paas/v4` and `glm-4.7-flash`) |
 | `llm_max_tokens` | `0` | output limit sent to the chat model; `0` = the service's own default |
 | `llm_workers` | `0` | requests sent to the chat model at once (`0` = what the service allows by its choice: 1 for the free 智谱 model, else 4) |
-| `llm_extra` | `{}` | sent with every request to the chat model (`{}` = the choice's own, e.g. thinking switched off for 智谱 and DeepSeek, whose models think by default) |
+| `llm_extra` | `{}` | sent with every request to the chat model (`{}` = the choice's own: thinking switched off for `glm-4.7-flash` and DeepSeek, whose models think by default; set to its lowest effort for `glm-5.3-flash`, which always thinks — at the highest effort unless told otherwise) |
 | `s2_api_key` | empty | without a key Semantic Scholar is usually rate-limited and simply skipped |
 | `openreview_email`, `openreview_password` | empty | the OpenReview account the conferences are read with (Settings → OpenReview 会议) |
 | `openreview_all` | `false` | also store the public rejected / withdrawn submissions, not only the accepted papers |

@@ -37,15 +37,18 @@ LANG_NAMES = {
 SOURCE_NAMES = {"EN": "English"}
 
 # services with an OpenAI-compatible chat API, offered as a choice in Settings. max_tokens: output limit sent (0 =
-# the service's default). workers: requests at once, a free model is allowed very few. extra: sent with every request:
-# today's chat models think before they answer by default, which for a translation only costs time and tokens
-# (measured on glm-4.7-flash: 14 s and 699 output tokens with thinking, 1.6 s and 16 without), so it is switched off.
+# the service's default). workers: requests at once, a free model is allowed very few. extra: sent with every request.
+# Today's chat models think before they answer by default, which for a translation only costs time and tokens
+# (measured on the free glm-4.7-flash: 14 s and 699 output tokens for one sentence with thinking, 1.6 s and 16
+# without), so thinking is switched off where the model allows it. glm-5.3-flash cannot: it always thinks, at
+# effort "max" unless told otherwise (Zhipu answers thinking.type disabled with error 1210), so it is set to "low".
 PROVIDERS = [
     {"id": "zhipu", "name": "智谱 GLM（glm-4.7-flash，免费）", "base_url": "https://open.bigmodel.cn/api/paas/v4",
      "model": "glm-4.7-flash", "max_tokens": 4096, "workers": 1, "extra": {"thinking": {"type": "disabled"}},
      "doc": "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"},
     {"id": "zhipu-paid", "name": "智谱 GLM（glm-5.3-flash，按量计费，可用资源包）", "base_url": "https://open.bigmodel.cn/api/paas/v4",
-     "model": "glm-5.3-flash", "max_tokens": 4096, "workers": 4, "extra": {"thinking": {"type": "disabled"}},
+     "model": "glm-5.3-flash", "max_tokens": 4096, "workers": 4,
+     "extra": {"thinking": {"type": "enabled"}, "reasoning_effort": "low"},
      "doc": "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"},
     {"id": "deepseek", "name": "DeepSeek（deepseek-flash，按量计费）", "base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash",
      "max_tokens": 4096, "workers": 4, "extra": {"thinking": {"type": "disabled"}}, "doc": "https://platform.deepseek.com/api_keys"},

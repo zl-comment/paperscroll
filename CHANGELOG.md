@@ -42,7 +42,10 @@ PaperScroll is actively maintained; this file lists user-visible changes. Dates 
   HTTP 429): such an answer is retried up to eight times over about half a minute, and the reader is told the model
   is crowded, not that money is missing; a missing balance, a used-up quota or a missing real-name verification are
   told apart and not retried. The interface waits longer for a translation. A second 智谱 choice, `glm-5.3-flash`
-  (pay per use, covered by a resource pack), is offered for when the free model is too crowded.
+  (pay per use, covered by a resource pack), is offered for when the free model is too crowded. That model always
+  thinks: asking it not to is refused (error 1210), and it thinks at effort `max` unless told otherwise. The choice
+  sets `reasoning_effort` to `low` — measured on 1 December 2026: a card in 4–6 s, forty paragraphs of the reader
+  in 18 s, no request refused, about 540,000 tokens (input and output) per million characters.
 
 ## 0.5.1 — 2026-11-30
 
