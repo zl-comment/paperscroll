@@ -32,7 +32,8 @@ BASE = (os.environ.get("PAPERSCROLL_OPENREVIEW_URL") or "https://api2.openreview
 PAGE = "https://openreview.net"
 LIMIT = 1000            # the API's maximum per request
 DELAY = 1.0             # seconds between pages; OpenReview publishes no rate limit, so stay polite
-AGAIN_AFTER = 6 * 3600  # a conference releases its papers in one batch: no need to ask more often
+AGAIN_AFTER = 7 * 86400  # a conference releases its papers in one batch and the list barely changes after that:
+                        # read it whole, then look again at most once a week (18 minutes for four conferences)
 FORUM = PAGE + "/forum?id="
 PDF = PAGE + "/pdf?id="
 

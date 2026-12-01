@@ -279,8 +279,8 @@ def ingest_journals(source_ids: list[str], since: datetime, until: datetime, pro
 
 def ingest_all(cats: list[str], window_days: int, full: bool, progress=None, status=None) -> int:
     """Fetch every non-arXiv source the user follows: the whole window for newly followed codes, otherwise from
-    three days before the last successful fetch of that source. Conferences (OpenReview) are fetched whole, at most
-    every six hours: their papers come out in one batch."""
+    three days before the last successful fetch of that source. Conferences (OpenReview) are fetched whole, then
+    looked at again at most once a week: their papers come out in one batch."""
     parts = split(cats)
     now = datetime.now(timezone.utc)
     synced = set(json.loads(db.kv_get("synced_src") or "[]"))

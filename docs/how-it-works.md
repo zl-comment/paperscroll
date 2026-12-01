@@ -9,8 +9,9 @@ Runs on start (if the last sync is older than 12 h or categories changed) and at
    updated from three days before the newest paper. A newer version of a paper replaces the old record and is
    re-embedded if its text changed.
 2. **Conferences** (`openreview.py`) — for every followed conference (category code `openreview.<code>`), the accepted
-   papers are read from OpenReview's API with the account's token, 1,000 per request together with their reviews, at most
-   every six hours (a conference releases its papers in one batch). See [Conferences](#conferences-openreview).
+   papers are read from OpenReview's API with the account's token, 1,000 per request together with their reviews, then
+   read again at most once a week (a conference releases its papers in one batch). See
+   [Conferences](#conferences-openreview).
 3. **Embed** (`embed.py`) — [fastembed](https://github.com/qdrant/fastembed) runs
    `paraphrase-multilingual-MiniLM-L12-v2` (384-d, ONNX, CPU) on *title + abstract*. Vectors are stored in SQLite
    and kept in memory as a normalised matrix (~75 MB for 50k papers).

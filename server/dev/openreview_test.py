@@ -246,7 +246,15 @@ def main():
     check("code marked as synced", "openreview.iclr-2026" in json.loads(db.kv_get("synced_src") or "[]"))
     STATE["gets"].clear()
     sources.ingest_all(["cs.LG", "openreview.iclr-2026"], 90, False)
-    check("not asked again within six hours", not notes())
+    check("not asked again before the weekly re-check", not notes())
+    with db.writer() as w:                              # a week later it is read again
+        w.execute("INSERT INTO kv(k, v) VALUES('last_openreview', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                  ((datetime.now(timezone.utc) - timedelta(days=8)).isoformat(timespec="seconds"),))
+    logins = STATE["logins"]
+    STATE["gets"].clear()
+    sources.ingest_all(["cs.LG", "openreview.iclr-2026"], 90, False)
+    check("asked again a week later (with the token still valid)", len(notes()) == 3 and STATE["logins"] == logins, (len(notes()), STATE["logins"] - logins))
+    STATE["gets"].clear()
     STATE["tokens"].clear()                            # the token expired
     logins = STATE["logins"]
     sources.ingest_all(["cs.LG", "openreview.iclr-2026"], 90, True)
