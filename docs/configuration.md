@@ -59,6 +59,7 @@ Created on first start. Edit it while the server is stopped, or use the app for 
 | `translate_provider` | `auto` | `auto`, `llm` or `deepl`: which of the two translates |
 | `llm_base_url`, `llm_api_key`, `llm_model` | empty | a chat model on an OpenAI-compatible API, for translation (e.g. `https://open.bigmodel.cn/api/paas/v4` and `glm-4.7-flash`) |
 | `llm_max_tokens` | `0` | output limit sent to the chat model; `0` = the service's own default |
+| `llm_workers` | `0` | requests sent to the chat model at once (`0` = 4). The 智谱 choice sets 1: its free model is allowed very few at a time (see your account's 速率限制 page) |
 | `s2_api_key` | empty | without a key Semantic Scholar is usually rate-limited and simply skipped |
 | `openreview_email`, `openreview_password` | empty | the OpenReview account the conferences are read with (Settings → OpenReview 会议) |
 | `openreview_all` | `false` | also store the public rejected / withdrawn submissions, not only the accepted papers |

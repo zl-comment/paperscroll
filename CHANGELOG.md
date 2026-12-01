@@ -28,6 +28,8 @@ PaperScroll is actively maintained; this file lists user-visible changes. Dates 
   in small groups as a JSON array and come back the same way; a formula mark the model loses is asked for again, and
   the original is kept (uncached) if it is lost again. DeepL still works and is used when it is the only key or is
   chosen. Requests to an address on this computer bypass the system proxy, so a local model (Ollama & co.) works.
+  At most `llm_workers` requests go out at once (the default is 4; the 智谱 choice sets 1, since its free model is
+  allowed few), and requests refused together do not retry together.
 
 ## 0.5.1 — 2026-11-30
 

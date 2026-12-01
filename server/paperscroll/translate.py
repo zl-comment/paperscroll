@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import random
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -35,21 +36,23 @@ LANG_NAMES = {
 }
 SOURCE_NAMES = {"EN": "English"}
 
-# services with an OpenAI-compatible chat API, offered as a choice in Settings (max_tokens 0 = the service's default)
+# services with an OpenAI-compatible chat API, offered as a choice in Settings (max_tokens 0 = the service's default
+# limit; workers = requests sent at once: a free model is allowed very few at a time, see the service's rate limits)
 PROVIDERS = [
     {"id": "zhipu", "name": "智谱 GLM（glm-4.7-flash 免费）", "base_url": "https://open.bigmodel.cn/api/paas/v4",
-     "model": "glm-4.7-flash", "max_tokens": 4096, "doc": "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"},
+     "model": "glm-4.7-flash", "max_tokens": 4096, "workers": 1,
+     "doc": "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"},
     {"id": "deepseek", "name": "DeepSeek", "base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash",
-     "max_tokens": 4096, "doc": "https://platform.deepseek.com/api_keys"},
+     "max_tokens": 4096, "workers": 4, "doc": "https://platform.deepseek.com/api_keys"},
     {"id": "doubao", "name": "火山引擎 豆包", "base_url": "https://ark.cn-beijing.volces.com/api/v3", "model": "doubao-seed-2.0-mini",
-     "max_tokens": 4096, "doc": "https://console.volcengine.com/ark"},
+     "max_tokens": 4096, "workers": 4, "doc": "https://console.volcengine.com/ark"},
     {"id": "openai", "name": "OpenAI", "base_url": "https://api.openai.com/v1", "model": "gpt-5-nano",
-     "max_tokens": 0, "doc": "https://platform.openai.com/api-keys"},
+     "max_tokens": 0, "workers": 4, "doc": "https://platform.openai.com/api-keys"},
 ]
 
 CHUNK_CHARS = 1500   # strings go to the chat model in small groups: short answers stay faithful and within any output limit
 CHUNK_TEXTS = 8
-WORKERS = 4          # groups in parallel: a section of the reader is some forty paragraphs
+WORKERS = 4          # groups in parallel by default (llm_workers): a section of the reader is some forty paragraphs
 
 
 class TranslateError(Exception):
@@ -84,14 +87,14 @@ def _key() -> str:
     return k
 
 
-def _llm() -> tuple[str, str, str]:
-    """(base URL, model, key) of the chat model."""
+def _llm() -> tuple[str, str, str, int]:
+    """(base URL, model, key, requests at once) of the chat model."""
     cfg = config.load()
     key = (cfg.get("llm_api_key") or "").strip()
     model, base = (cfg.get("llm_model") or "").strip(), (cfg.get("llm_base_url") or "").strip()
     if not (key and model and base):
         raise TranslateError("大模型翻译还没有填完整：接口地址、模型和 key 都要有")
-    return base.rstrip("/"), model, key
+    return base.rstrip("/"), model, key, max(1, int(cfg.get("llm_workers") or WORKERS))
 
 
 def _h(lang: str, text: str, xml: bool = False) -> str:
@@ -128,7 +131,7 @@ def translate(texts: list[str], lang: str, source: str | None = "EN", xml: bool 
 
     which = provider()
     if which == "llm":
-        base, model, key = _llm()
+        base, model, key, workers = _llm()
         items = [(i, texts[i]) for i in todo]
 
         def run(chunk):   # in a worker thread: translate a group; what the model got wrong is tried alone
@@ -147,7 +150,7 @@ def translate(texts: list[str], lang: str, source: str | None = "EN", xml: bool 
                 return res
             except TranslateError as ex:
                 return ex
-        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
             for res in pool.map(run, _chunks(items)):
                 if isinstance(res, TranslateError):
                     raise res
@@ -268,7 +271,7 @@ def _chat(base: str, model: str, key: str, texts: list[str], lang: str, source: 
             trs = _parse_array(content)
             return [_X.sub(lambda m: f'<x i="{m.group(1)}"/>', t) for t in trs] if xml else trs
         if r.status_code in (429, 500, 502, 503, 504) and attempt < 3:
-            time.sleep(1.5 * 2 ** attempt)
+            time.sleep(1.5 * 2 ** attempt + (random.uniform(0, 1.5) if r.status_code == 429 else 0))   # jitter: requests refused together do not retry together
             continue
         raise TranslateError(_http_error(r))
     raise TranslateError("大模型接口暂时不可用")

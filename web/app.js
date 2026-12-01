@@ -1382,6 +1382,7 @@
                    llm_base_url: $("#s-llm-url").value.trim(), llm_model: $("#s-llm-model").value.trim() };
     const p = ((trInfo && trInfo.providers) || []).find((x) => x.base_url === body.llm_base_url && x.model === body.llm_model);
     body.llm_max_tokens = p ? p.max_tokens : ((trInfo && trInfo.llm && trInfo.llm.max_tokens) || 0);
+    body.llm_workers = p ? p.workers : ((trInfo && trInfo.llm && trInfo.llm.workers) || 0);
     const lk = $("#s-llm-key").value.trim(); if (lk) body.llm_api_key = lk;
     const k = $("#s-deepl").value.trim(); if (k) body.deepl_api_key = k;
     try {

@@ -243,6 +243,7 @@ class ConfigIn(BaseModel):
     llm_api_key: str | None = None             # only when typed: the field is left blank to keep the saved one
     llm_model: str | None = None
     llm_max_tokens: int | None = None          # 0 = the service's default limit
+    llm_workers: int | None = None             # requests sent at once; 0 = the default
 
 
 CAT_RE = re.compile(r"^[a-z\-]+(\.[A-Za-z0-9\-]+)?$")   # arXiv codes, biorxiv.neuroscience, journal.S137773608, openreview.iclr-2026
@@ -322,6 +323,8 @@ def put_config(c: ConfigIn):
         cfg["llm_api_key"] = c.llm_api_key.strip()
     if c.llm_max_tokens is not None:
         cfg["llm_max_tokens"] = max(0, min(65536, c.llm_max_tokens))
+    if c.llm_workers is not None:
+        cfg["llm_workers"] = max(0, min(16, c.llm_workers))
     config.save(cfg)
     jobs.trigger()
     return status()
@@ -487,7 +490,8 @@ def translate_info():
             "provider": which, "want": cfg.get("translate_provider") or "auto",
             "has_key": bool(cfg.get("deepl_api_key")), "usage": tr.usage(),
             "llm": {"base_url": cfg.get("llm_base_url") or "", "model": cfg.get("llm_model") or "",
-                    "key": _tail(cfg.get("llm_api_key")), "max_tokens": int(cfg.get("llm_max_tokens") or 0)},
+                    "key": _tail(cfg.get("llm_api_key")), "max_tokens": int(cfg.get("llm_max_tokens") or 0),
+                    "workers": int(cfg.get("llm_workers") or 0)},
             "providers": tr.PROVIDERS}
 
 

@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 os.environ.setdefault("PAPERSCROLL_DATA", tempfile.mkdtemp(prefix="ps-translate-"))
@@ -16,7 +17,7 @@ sys.path.insert(0, str(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 from paperscroll import config, db, jobs, translate as tr  # noqa: E402
 
 KEY = "test-key-123456"
-STATE = {"reqs": [], "status": [], "fence": False, "drop": False, "mangle": 0, "loose": False}
+STATE = {"reqs": [], "status": [], "fence": False, "drop": False, "mangle": 0, "loose": False, "live": 0, "max_live": 0}
 LOCK = threading.Lock()
 
 
@@ -47,6 +48,17 @@ class Fake(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
+        with LOCK:
+            STATE["live"] += 1
+            STATE["max_live"] = max(STATE["max_live"], STATE["live"])
+        try:
+            time.sleep(0.08)   # a request takes a moment, so parallel ones overlap
+            self._handle()
+        finally:
+            with LOCK:
+                STATE["live"] -= 1
+
+    def _handle(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         with LOCK:
             if self.headers.get("Authorization") != f"Bearer {KEY}":
@@ -148,6 +160,14 @@ def main():
     check("long input goes in small groups", len(reqs) == 15 and all(r["chars"] <= tr.CHUNK_CHARS and r["n"] <= tr.CHUNK_TEXTS for r in reqs),
           (len(reqs), sorted({r["n"] for r in reqs}), max(r["chars"] for r in reqs)))
     check("and nothing is lost on the way", tr.translate([f"Paragraph {k} " + "word " * 130 for k in range(30)], "ZH-HANS")[29].startswith("译Paragraph 29"))
+    with LOCK:
+        parallel = STATE["max_live"]
+    check("several requests are in flight at once by default", parallel >= 2, parallel)
+    cfg_set(llm_workers=1)
+    flag("max_live", 0)
+    tr.translate([f"Alone {k} " + "word " * 130 for k in range(30)], "ZH-HANS")
+    reqs = take()
+    check("one request at a time when the service allows that little (llm_workers = 1)", STATE["max_live"] == 1 and len(reqs) == 15, (STATE["max_live"], len(reqs)))
     check("empty strings stay empty", tr.translate(["", "   "], "ZH-HANS") == ["", "   "])
 
     # ---- formula marks (the reader sends paragraphs with <x i="N"/> where a formula or citation was)
@@ -202,18 +222,19 @@ def main():
     cli = TestClient(app)                               # no lifespan: nothing syncs, no model is downloaded
     r = cli.get("/api/translate/info").json()
     check("the settings page gets what it shows", r["provider"] == "llm" and r["want"] == "auto" and r["llm"]["model"] == "test-model"
-          and r["llm"]["key"].endswith("3456") and r["llm"]["base_url"] == base and len(r["providers"]) >= 4 and r["usage"] is None,
+          and r["llm"]["key"].endswith("3456") and r["llm"]["base_url"] == base and r["llm"]["workers"] == 1
+          and len(r["providers"]) >= 4 and {p["workers"] for p in r["providers"]} == {1, 4},
           {k: r[k] for k in ("provider", "want", "llm")})
     check("…and the key itself stays on this computer", KEY not in json.dumps(r))
     r = cli.post("/api/translate", json={"texts": ["Selected text."]}).json()
     check("POST /api/translate translates", r == {"lang": "ZH-HANS", "texts": ["译Selected text."]}, r)
     check("an unknown service is refused", cli.put("/api/config", json={"translate_provider": "nope"}).status_code == 400)
     cfg_set(deepl_api_key="deepl-key:fx")
-    cli.put("/api/config", json={"translate_provider": "deepl", "llm_api_key": "", "llm_model": "another-model", "llm_max_tokens": 999999})
+    cli.put("/api/config", json={"translate_provider": "deepl", "llm_api_key": "", "llm_model": "another-model", "llm_max_tokens": 999999, "llm_workers": 99})
     c = config.load()
-    check("a blank key keeps the saved one; the output limit is capped",
-          c["llm_api_key"] == KEY and c["llm_model"] == "another-model" and c["llm_max_tokens"] == 65536
-          and c["translate_provider"] == "deepl" and tr.provider() == "deepl", {k: c[k] for k in ("llm_api_key", "llm_model", "llm_max_tokens")})
+    check("a blank key keeps the saved one; the output limit and the parallelism are capped",
+          c["llm_api_key"] == KEY and c["llm_model"] == "another-model" and c["llm_max_tokens"] == 65536 and c["llm_workers"] == 16
+          and c["translate_provider"] == "deepl" and tr.provider() == "deepl", {k: c[k] for k in ("llm_api_key", "llm_model", "llm_max_tokens", "llm_workers")})
     cli.put("/api/config", json={"translate_provider": "auto", "llm_max_tokens": 0, "deepl_api_key": ""})
     take()
     r = cli.post("/api/translate", json={"texts": ["No limit now."]}).json()
